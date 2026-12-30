@@ -57,11 +57,11 @@ fun InlineTrailerHeader(
     LandscapeDetailHeader(
         data = coverData,
         ratio = LandscapeRatio.WIDE_16_9,
-        title = if (playing) null else item.displayTitle,
-        subtitle = if (playing) null else item.titleJa.takeIf { it.isNotBlank() && it != item.titleCn },
+        title = null,
+        subtitle = null,
         badges = emptyList(),
         fallback = PortraitFallback.SIDE_BLENDED,
-        showScrim = !playing,
+        showScrim = false,
         enableRemoteEnrichment = true,
         applyStatusBarPadding = false,
         modifier = modifier
@@ -78,15 +78,30 @@ fun InlineTrailerHeader(
                         onReady = {},
                         onFailure = onPlayerFailure,
                         onFullscreenChanged = onFullscreenChanged,
+                        onToggleMute = onToggleMute,
                         modifier = Modifier.matchParentSize().clickable { controlsVisible = true },
                     )
-                    InlinePlayerControls(
-                        isMuted = state.isMuted,
-                        onClose = onClosePlayer,
-                        onToggleMute = onToggleMute,
-                        onToggleFullscreen = { onFullscreenChanged(!state.isFullscreen) },
-                        visible = controlsVisible,
-                    )
+                    if (state.activeSource.kind == InlineSourceKind.YOUTUBE) {
+                        InlinePlayerControls(
+                            isMuted = state.isMuted,
+                            onClose = onClosePlayer,
+                            onToggleMute = onToggleMute,
+                            onToggleFullscreen = { onFullscreenChanged(!state.isFullscreen) },
+                            visible = controlsVisible,
+                        )
+                    } else {
+                        Text(
+                            "关闭",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clickable(onClick = onClosePlayer)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
                 is InlineTrailerUiState.SwitchingFallback -> {
                     Box(Modifier.matchParentSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -112,12 +127,11 @@ fun InlineTrailerHeader(
                             Icon(Icons.Filled.PlayArrow, contentDescription = "播放预告", tint = Color.White)
                         }
                     }
-                    if (unavailable) {
-                        Text(
-                            "暂无预告",
+                    if (resolving && !playRequested) {
+                        CircularProgressIndicator(
                             color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.align(Alignment.Center).size(22.dp),
                         )
                     }
                 }

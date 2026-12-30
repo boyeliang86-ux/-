@@ -199,33 +199,6 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                         onExportBackup = { exportLauncher.launch("feiyuefanlu-backup.json") },
                         onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                     )
-                    selectedAnime != null -> {
-                        val item = selectedAnime!!
-                        DetailScreen(
-                            item = item,
-                            record = recordMap[item.id],
-                            inlineState = inlineState,
-                            episodes = episodes,
-                            episodesLoading = episodesLoading,
-                            staff = staff,
-                            staffLoading = staffLoading,
-                            onBack = vm::closeDetail,
-                            onPlayTrailer = vm::requestInlinePlay,
-                            onClosePlayer = vm::closeInlinePlayer,
-                            onToggleMute = {
-                                val muted = (inlineState as? InlineTrailerUiState.Playing)?.isMuted ?: false
-                                vm.setInlineMuted(!muted)
-                            },
-                            onPlayerFailure = vm::onInlinePlayerError,
-                            onFullscreenChanged = vm::setInlineFullscreen,
-                            onSelectStatus = { vm.setWatchStatus(item, it) },
-                            onProgress = vm::updateProgress,
-                            onScore = vm::setScore,
-                            onRewatch = vm::incrementRewatch,
-                            onSaveNote = vm::saveNote,
-                            onMarkEpisode = vm::markWatchedTo,
-                        )
-                    }
                     else -> {
                         Box(
                             Modifier
@@ -308,7 +281,34 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                             showSeasonPicker ||
                             showSearch ||
                             pendingImportRaw != null
-                        if (!showSearch) {
+                        if (selectedAnime != null) {
+                            val item = selectedAnime!!
+                            DetailScreen(
+                                item = item,
+                                record = recordMap[item.id],
+                                inlineState = inlineState,
+                                episodes = episodes,
+                                episodesLoading = episodesLoading,
+                                staff = staff,
+                                staffLoading = staffLoading,
+                                onBack = vm::closeDetail,
+                                onPlayTrailer = vm::requestInlinePlay,
+                                onClosePlayer = vm::closeInlinePlayer,
+                                onToggleMute = {
+                                    val muted = (inlineState as? InlineTrailerUiState.Playing)?.isMuted ?: false
+                                    vm.setInlineMuted(!muted)
+                                },
+                                onPlayerFailure = vm::onInlinePlayerError,
+                                onFullscreenChanged = vm::setInlineFullscreen,
+                                onSelectStatus = { vm.setWatchStatus(item, it) },
+                                onProgress = vm::updateProgress,
+                                onScore = vm::setScore,
+                                onRewatch = vm::incrementRewatch,
+                                onSaveNote = vm::saveNote,
+                                onMarkEpisode = vm::markWatchedTo,
+                            )
+                        }
+                        if (!showSearch && selectedAnime == null) {
                             FloatingGlassNav(
                                 selectedIndex = currentTab.ordinal,
                                 unread = feedState.unread,

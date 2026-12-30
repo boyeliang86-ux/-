@@ -33,5 +33,24 @@ class FeedTextTest {
         assertFalse(FeedText.isSearchableAnimeTitle("【】"))
         assertFalse(FeedText.isSearchableAnimeTitle("A"))
         assertTrue(FeedText.isSearchableAnimeTitle("学生会也有洞！"))
+        assertFalse(FeedText.isSearchableAnimeTitle("TVアニメ"))
+    }
+
+    @Test
+    fun cleanSearchTitleStripsRepeatedPunctuation() {
+        assertEquals(
+            "BanG Dream MyGO Ave Mujica",
+            FeedText.cleanSearchTitle("BanG Dream! MyGO!!!!! // Ave Mujica"),
+        )
+    }
+
+    @Test
+    fun extractTweetTitleSkipsGenericTvAnimeLine() {
+        val text = """
+            TVアニメ
+            『薬屋のひとりごと』
+            第2期PV公開
+        """.trimIndent()
+        assertEquals("『薬屋のひとりごと』", FeedText.extractTweetTitle(text))
     }
 }

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.scarletia.feiyuefanlu.bilibilipv.BilibiliHtml5StreamClient
 import com.scarletia.feiyuefanlu.bilibilipv.BilibiliNavigationPolicy
 import com.scarletia.feiyuefanlu.bilibilipv.BilibiliWebCookies
 import com.scarletia.feiyuefanlu.usagelog.BilibiliPvPlaybackEvent
@@ -64,6 +66,7 @@ fun InlineTrailerPlayer(
     onReady: () -> Unit,
     onFailure: (reason: String) -> Unit,
     onFullscreenChanged: (Boolean) -> Unit,
+    onToggleMute: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     key(playable.videoKey) {
@@ -73,6 +76,7 @@ fun InlineTrailerPlayer(
             onReady = onReady,
             onFailure = onFailure,
             onFullscreenChanged = onFullscreenChanged,
+            onToggleMute = onToggleMute,
             modifier = modifier,
         )
     }
@@ -86,6 +90,7 @@ private fun InlineTrailerPlayerBody(
     onReady: () -> Unit,
     onFailure: (reason: String) -> Unit,
     onFullscreenChanged: (Boolean) -> Unit,
+    onToggleMute: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -93,15 +98,34 @@ private fun InlineTrailerPlayerBody(
     var cookieReady by remember { mutableStateOf(playable.kind == InlineSourceKind.YOUTUBE) }
     var buffering by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
+    var nativeUrl by remember { mutableStateOf<String?>(null) }
+    var useWebFallback by remember { mutableStateOf(playable.kind == InlineSourceKind.YOUTUBE) }
     val holder = remember { FullscreenBits() }
+    val streamClient = remember { BilibiliHtml5StreamClient() }
 
     LaunchedEffect(playable.videoKey) {
         if (playable.kind != InlineSourceKind.YOUTUBE) {
             BilibiliWebCookies.ensureBuvid3()
+            val start = android.os.SystemClock.elapsedRealtime()
+            val url = runCatching { streamClient.resolveMp4(playable.bvid ?: playable.videoKey.takeIf { it.startsWith("BV") }, playable.episodeId) }.getOrNull()
+            UsageLogger.log(
+                com.scarletia.feiyuefanlu.usagelog.UsageLogCategory.BILIBILI_PV,
+                "html5_playurl",
+                mapOf(
+                    "videoId" to playable.videoKey,
+                    "status" to if (url.isNullOrBlank()) "FAILURE" else "SUCCESS",
+                    "durationMs" to (android.os.SystemClock.elapsedRealtime() - start),
+                ),
+            )
+            if (!url.isNullOrBlank()) {
+                nativeUrl = url
+            } else {
+                useWebFallback = true
+            }
         }
         cookieReady = true
         delay(12_000)
-        if (buffering && !failed) {
+        if (buffering && !failed && nativeUrl == null) {
             failed = true
             onFailure("播放启动超时")
         }
@@ -132,7 +156,31 @@ private fun InlineTrailerPlayerBody(
     }
 
     Box(modifier.background(ComposeColor.Black), contentAlignment = Alignment.Center) {
-        if (cookieReady) {
+        val mp4 = nativeUrl
+        if (mp4 != null) {
+            NativeMp4Player(
+                url = mp4,
+                videoKey = playable.videoKey,
+                title = playable.title,
+                isMuted = isMuted,
+                onReady = {
+                    buffering = false
+                    onReady()
+                },
+                onFailure = { reason ->
+                    nativeUrl = null
+                    useWebFallback = true
+                    UsageLogger.log(
+                        com.scarletia.feiyuefanlu.usagelog.UsageLogCategory.BILIBILI_PV,
+                        "inline_fallback",
+                        mapOf("from" to playable.videoKey, "reason" to reason, "to" to "webview"),
+                    )
+                },
+                onToggleMute = onToggleMute,
+                onToggleFullscreen = { onFullscreenChanged(true) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (cookieReady && useWebFallback) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -144,11 +192,14 @@ private fun InlineTrailerPlayerBody(
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = object : WebChromeClient() {
+                            override fun getDefaultVideoPoster(): Bitmap =
+                                Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
                             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                                 if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                                     UsageLogger.log(
@@ -260,7 +311,7 @@ private fun InlineTrailerPlayerBody(
                 },
             )
         }
-        if (buffering) {
+        if (buffering && nativeUrl == null) {
             CircularProgressIndicator(color = ComposeColor.White, strokeWidth = 2.dp)
         }
     }

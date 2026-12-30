@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -54,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -543,211 +545,226 @@ fun DetailScreen(
     val colors = LocalFeiyueColors.current
     var summaryExpanded by remember { mutableStateOf(false) }
     var staffExpanded by remember { mutableStateOf(false) }
-    var episodesExpanded by remember { mutableStateOf(false) }
-    var selectedEpisode by remember { mutableStateOf<EpisodeInfo?>(null) }
     var note by remember(record?.note) { mutableStateOf(record?.note.orEmpty()) }
+    val resolved = when (inlineState) {
+        is InlineTrailerUiState.Playing -> inlineState.activeSource
+        is InlineTrailerUiState.Ready -> inlineState.queue.firstOrNull()
+        else -> null
+    }
+    val resolvedBvid = resolved?.bvid ?: item.trailer.bilibiliBvid
+    val resolvedEpisode = resolved?.episodeId ?: item.trailer.bilibiliEpisodeId
+    val totalEpisodes = record?.totalEpisodes ?: item.episodes
+    val watched = record?.watchedEpisodes ?: 0
+    val seasonShort = item.season.zh.removeSuffix("番")
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.38f))
+                .clickable(onClick = onBack),
+        )
+        GlassSurface(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .pointerInput(onBack) {
+                    var totalDy = 0f
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (totalDy > 140f) onBack()
+                            totalDy = 0f
+                        },
+                        onVerticalDrag = { _, dragAmount -> totalDy += dragAmount },
+                    )
+                },
+            shape = RoundedCornerShape(22.dp),
+            strong = true,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = colors.textPrimary)
-            }
-            Text(item.displayTitle, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-
-        InlineTrailerHeader(
-            item = item,
-            state = inlineState,
-            onPlayClick = onPlayTrailer,
-            onClosePlayer = onClosePlayer,
-            onToggleMute = onToggleMute,
-            onPlayerFailure = onPlayerFailure,
-            onFullscreenChanged = onFullscreenChanged,
-        )
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            listOf(
-                "${item.seasonYear} ${item.season.zh}",
-                WeekdayParser.zhLabel(item.airWeekday),
-                item.episodes?.let { "全 $it 话" } ?: "集数未定",
-                item.score?.let { "Bangumi ${String.format(Locale.US, "%.1f", it)}" },
-                item.studios.takeIf { it.isNotEmpty() }?.joinToString(" / "),
-            ).filterNotNull().joinToString(" · "),
-            color = colors.textMuted,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            RestoredChip("播放预告", true, onClick = onPlayTrailer)
-            RestoredChip("去 B 站看官方 PV", false) {
-                UsageLogger.logBilibiliPvPlayback(
-                    videoId = item.trailer.bilibiliBvid
-                        ?: item.trailer.bilibiliEpisodeId?.takeIf { it > 0 }?.let { "ep$it" }
-                        ?: item.trailer.youtubeId
-                        ?: item.id,
-                    event = BilibiliPvPlaybackEvent.OPEN_EXTERNAL,
-                    title = item.displayTitle,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 20.dp),
+            ) {
+                InlineTrailerHeader(
+                    item = item,
+                    state = inlineState,
+                    onPlayClick = onPlayTrailer,
+                    onClosePlayer = onClosePlayer,
+                    onToggleMute = onToggleMute,
+                    onPlayerFailure = onPlayerFailure,
+                    onFullscreenChanged = onFullscreenChanged,
                 )
-                openExternalUrl(context, item.trailer.bilibiliAppUrl, item.trailer.bilibiliWebUrl)
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Text("追番状态", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            WatchStatus.entries.forEach { st ->
-                RestoredChip(st.zh, record?.status == st) { onSelectStatus(st) }
-            }
-        }
-
-        if (record != null) {
-            Row(
-                Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                RestoredChip("-", false) { onProgress(-1) }
-                Text("${record.watchedEpisodes} / ${record.totalEpisodes ?: "?"}", color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                RestoredChip("+1", true) { onProgress(1) }
-                RestoredChip("满集", false) { onMarkEpisode(record.totalEpisodes ?: record.watchedEpisodes) }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("个人评分", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                (1..10).forEach { score ->
-                    RestoredChip("$score", record.score == score) {
-                        onScore(if (record.score == score) null else score)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    item.displayTitle,
+                    color = colors.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                if (item.titleJa.isNotBlank() && item.titleJa != item.titleCn) {
+                    Text(
+                        item.titleJa,
+                        color = colors.textMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    listOf(
+                        "${item.seasonYear} $seasonShort",
+                        WeekdayParser.zhLabel(item.airWeekday),
+                        totalEpisodes?.let { "全 $it 话" } ?: "集数未定",
+                        item.score?.let { "Bangumi ${String.format(Locale.US, "%.1f", it)}" },
+                    ).filterNotNull().joinToString(" · "),
+                    color = colors.textMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RestoredChip("播放预告", true, onClick = onPlayTrailer)
+                    RestoredChip("去 B 站看官方 PV", false) {
+                        UsageLogger.logBilibiliPvPlayback(
+                            videoId = resolvedBvid
+                                ?: resolvedEpisode?.takeIf { it > 0 }?.let { "ep$it" }
+                                ?: resolved?.videoKey
+                                ?: item.trailer.youtubeId
+                                ?: item.id,
+                            event = BilibiliPvPlaybackEvent.OPEN_EXTERNAL,
+                            title = item.displayTitle,
+                        )
+                        val web = resolvedBvid?.let { "https://www.bilibili.com/video/$it" }
+                            ?: item.trailer.bilibiliWebUrl
+                        openExternalUrl(context, item.trailer.bilibiliAppUrl, web)
                     }
                 }
-            }
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("二刷 ${record.rewatchCount}", color = colors.textPrimary)
-                RestoredChip("+1 二刷", true, onClick = onRewatch)
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = note,
-                onValueChange = { if (it.length <= 500) note = it },
-                placeholder = { Text("一句话短评") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-            RestoredChip("保存短评", true, onClick = { onSaveNote(note) })
-        }
-
-        if (item.tags.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item.tags.take(6).forEach { RestoredChip(it, false) {} }
-            }
-        }
-
-        if (item.summary.isNotBlank()) {
-            Spacer(Modifier.height(16.dp))
-            Text("简介", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
-            Text(
-                item.summary,
-                color = colors.textSecondary,
-                fontSize = 13.sp,
-                maxLines = if (summaryExpanded) Int.MAX_VALUE else 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            Text(
-                if (summaryExpanded) "收起" else "展开全部",
-                color = colors.accent,
-                modifier = Modifier.padding(horizontal = 16.dp).clickable { summaryExpanded = !summaryExpanded },
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Text("制作人员", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
-        when {
-            staffLoading -> Text("正在取回制作人员…", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
-            staff == null || staff.groups.isEmpty() -> Text("暂时没有制作人员名单。", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
-            else -> {
-                val groups = if (staffExpanded) staff.groups else staff.primaryGroups.ifEmpty { staff.groups.take(6) }
-                groups.forEach { group ->
-                    Text(group.label, color = colors.accent, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    Text(group.credits.joinToString("、") { it.name }, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                Spacer(Modifier.height(14.dp))
+                Text("追番状态", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    WatchStatus.entries.forEach { st ->
+                        RestoredChip(st.zh, record?.status == st) { onSelectStatus(st) }
+                    }
                 }
-                if (staff.groups.size > groups.size || staffExpanded) {
-                    Text(
-                        if (staffExpanded) "收起完整名单" else "展开完整名单",
-                        color = colors.accent,
-                        modifier = Modifier.padding(16.dp).clickable { staffExpanded = !staffExpanded },
-                    )
+                Row(
+                    Modifier.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RestoredChip("-", false) { onProgress(-1) }
+                    Text("$watched / ${totalEpisodes ?: "?"}", color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                    RestoredChip("+1", true) { onProgress(1) }
+                    RestoredChip("满集", false) { onMarkEpisode(totalEpisodes ?: watched) }
                 }
-            }
-        }
-
-        Text("分集目录", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
-        when {
-            episodesLoading -> Text("正在取回分集目录…", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
-            episodes.isEmpty() -> Text("暂时没有分集目录，仍可用上方进度条记录。", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
-            else -> {
-                val shown = if (episodesExpanded) episodes else episodes.take(24)
-                shown.forEach { ep ->
-                    val selected = selectedEpisode?.id == ep.id
-                    Text(
-                        "第 ${ep.sort.toInt()} 话 · ${ep.nameCn.ifBlank { ep.name }.ifBlank { "未命名" }}",
-                        color = if (selected) colors.accent else colors.textPrimary,
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) colors.accentSoft else colors.glassSubtle)
-                            .clickable { selectedEpisode = if (selected) null else ep }
-                            .padding(10.dp)
-                            .fillMaxWidth(),
-                    )
-                }
-                if (episodes.size > 24) {
-                    Text(
-                        if (episodesExpanded) "收起分集" else "展开全部 ${episodes.size} 集",
-                        color = colors.accent,
-                        modifier = Modifier.padding(16.dp).clickable { episodesExpanded = !episodesExpanded },
-                    )
-                }
-                selectedEpisode?.let { ep ->
-                    GlassSurface(Modifier.padding(16.dp).fillMaxWidth(), RoundedCornerShape(16.dp), strong = true) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text("第 ${ep.sort.toInt()} 话 · ${ep.nameCn.ifBlank { ep.name }}", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                            Text(listOf(ep.airdate, ep.duration).filter { it.isNotBlank() }.joinToString(" · "), color = colors.textMuted, fontSize = 12.sp)
-                            Text(ep.desc.ifBlank { "这一话暂时没有单集简介。" }, color = colors.textSecondary, fontSize = 13.sp)
-                            Spacer(Modifier.height(8.dp))
-                            RestoredChip("标记看到第 ${ep.sort.toInt()} 集", true) { onMarkEpisode(ep.sort.toInt()) }
+                if (totalEpisodes != null && totalEpisodes > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("集数菜单", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (1..totalEpisodes).chunked(6).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { ep ->
+                                    Box(Modifier.weight(1f)) {
+                                        RestoredChip("$ep", watched >= ep) { onMarkEpisode(ep) }
+                                    }
+                                }
+                                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("个人评分", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    (1..10).forEach { score ->
+                        RestoredChip("$score", record?.score == score) {
+                            onScore(if (record?.score == score) null else score)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("二刷 ${record?.rewatchCount ?: 0}", color = colors.textPrimary)
+                    RestoredChip("+1 二刷", true, onClick = onRewatch)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { if (it.length <= 500) note = it },
+                    placeholder = { Text("一句话短评") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    RestoredChip("保存短评", true, onClick = { onSaveNote(note) })
+                }
+                if (item.summary.isNotBlank()) {
+                    Spacer(Modifier.height(16.dp))
+                    Text("剧情简介", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(
+                        item.summary,
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = if (summaryExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    Text(
+                        if (summaryExpanded) "收起" else "展开全部",
+                        color = colors.accent,
+                        modifier = Modifier.padding(horizontal = 16.dp).clickable { summaryExpanded = !summaryExpanded },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("制作人员", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+                when {
+                    staffLoading -> Text("正在取回制作人员…", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
+                    staff == null || staff.groups.isEmpty() -> Text("暂时没有制作人员名单。", color = colors.textSecondary, modifier = Modifier.padding(16.dp))
+                    else -> {
+                        val groups = if (staffExpanded) staff.groups else staff.primaryGroups.ifEmpty { staff.groups.take(6) }
+                        groups.forEach { group ->
+                            Text(group.label, color = colors.accent, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                            Text(group.credits.joinToString("、") { it.name }, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                        if (staff.groups.size > groups.size || staffExpanded) {
+                            Text(
+                                if (staffExpanded) "收起完整名单" else "展开完整名单",
+                                color = colors.accent,
+                                modifier = Modifier.padding(16.dp).clickable { staffExpanded = !staffExpanded },
+                            )
+                        }
+                    }
+                }
+                if (item.tags.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item.tags.take(8).forEach { RestoredChip(it, false) {} }
+                    }
+                }
+                item.officialSite?.takeIf { it.isNotBlank() }?.let { site ->
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        RestoredChip("官方网站", false) { openExternalUrl(context, site) }
+                    }
+                }
             }
         }
-
-        item.officialSite?.takeIf { it.isNotBlank() }?.let { site ->
-            RestoredChip("官方网站", false) { openExternalUrl(context, site) }
-        }
-        Spacer(Modifier.height(32.dp))
     }
 }
 

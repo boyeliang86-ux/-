@@ -49,7 +49,7 @@ class InMemoryBilibiliPvCache(
 class BilibiliPvFinder(
     private val client: BilibiliPvSearchClient = BilibiliPvSearchClient(),
     private val cache: BilibiliPvCache = InMemoryBilibiliPvCache(),
-    private val maxQueries: Int = 5,
+    private val maxQueries: Int = 6,
 ) {
     private val inFlight = HashMap<String, Mutex>()
 

@@ -339,25 +339,35 @@ object BilibiliPvMatcher {
     fun pickBest(ranked: List<BilibiliPvCandidate>): BilibiliPvCandidate? =
         ranked.firstOrNull { (it.score ?: 0.0) >= ACCEPT_SCORE && hasPvWord(it.title) }
 
-    /** 搜索词序列。 */
+    /** 搜索词序列。先清洗连续标点，再按完整标题、缩短标题逐级回退。 */
     fun searchQueries(query: AnimePvQuery): List<String> {
         val qs = mutableListOf<String>()
         fun add(q: String) {
             val s = WS_REGEX.replace(q, " ").trim()
-            if (s.isNotEmpty() && s !in qs) qs += s
+            if (s.isEmpty() || s in qs) return
+            val core = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(
+                s.replace(Regex("\\s*(动画)?\\s*(PV|预告)\\s*$", RegexOption.IGNORE_CASE), ""),
+            )
+            if (!com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(core)) return
+            qs += s
         }
-        val cn = query.titleCn.trim().ifEmpty { query.titleJa.orEmpty().trim() }
-        add("$cn PV")
-        val simplified = WS_REGEX.replace(cn.replace(Regex("[!！?？/／:：~～・]+"), " "), " ").trim()
-        if (simplified != cn) {
-            add("$simplified PV")
-            add("$simplified 动画 PV")
+        val raw = query.titleCn.trim().ifEmpty { query.titleJa.orEmpty().trim() }
+        val cn = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(raw)
+        if (com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(cn)) {
+            add("$cn PV")
+            add("$cn 动画 PV")
+            val tokens = cn.split(' ').filter { it.isNotBlank() }
+            if (tokens.size >= 4) add(tokens.drop(2).joinToString(" ") + " PV")
+            if (tokens.size >= 3) add(tokens.drop(1).joinToString(" ") + " PV")
+            add("$cn 预告")
         }
-        add("$cn 预告")
         query.aliases.firstOrNull { a -> a.any { isCjk(it) } }?.let { a ->
-            add((if (seasonOf(a) != null) stripSeason(a) else a) + " PV")
+            val alias = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(
+                if (seasonOf(a) != null) stripSeason(a) else a,
+            )
+            add("$alias PV")
         }
-        val ja = query.titleJa
+        val ja = query.titleJa?.let { com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(it) }
         if (!ja.isNullOrBlank() && norm(ja) != norm(cn)) add("$ja PV")
         return qs
     }

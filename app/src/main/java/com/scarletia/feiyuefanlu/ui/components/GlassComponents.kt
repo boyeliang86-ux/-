@@ -490,7 +490,7 @@ fun BoxScope.FloatingGlassNav(
         .navigationBarsPadding()
         .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 10.dp)
         .fillMaxWidth()
-        .height(64.dp)
+        .height(70.dp)
     val gestureModifier =
         if (Build.VERSION.SDK_INT >= 29) base.systemGestureExclusion() else base
 
@@ -619,7 +619,7 @@ fun BoxScope.FloatingGlassNav(
                                     onSelect(index)
                                 }
                             }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box {
@@ -632,8 +632,17 @@ fun BoxScope.FloatingGlassNav(
                             }
                         }
                         Text(
-                            tab.label, color = fg, fontSize = 11.sp,
+                            tab.label,
+                            color = fg,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            style = androidx.compose.ui.text.TextStyle(
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 }
@@ -645,7 +654,7 @@ fun BoxScope.FloatingGlassNav(
 @Composable
 fun bottomDockClearance(): Dp {
     val density = LocalDensity.current
-    return with(density) { WindowInsets.navigationBars.getBottom(this).toDp() } + 112.dp
+    return with(density) { WindowInsets.navigationBars.getBottom(this).toDp() } + 120.dp
 }
 
 @Composable

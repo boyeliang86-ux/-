@@ -8,6 +8,8 @@ data class InlinePlayable(
     val videoKey: String,
     val title: String? = null,
     val externalUrl: String? = null,
+    val bvid: String? = null,
+    val episodeId: Int? = null,
 )
 
 data class InlineTrailerConfig(

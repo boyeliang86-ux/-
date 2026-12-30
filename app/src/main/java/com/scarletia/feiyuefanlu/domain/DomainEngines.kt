@@ -339,24 +339,39 @@ object DockDrag {
 
 object FeedText {
     private val decorativeLine = Regex("^[\\s\\p{Punct}／＼【】「」『』（）()\\[\\]・…—\\-~～|/\\\\]+$")
+    private val genericTitles = setOf(
+        "tvアニメ", "アニメ", "动画", "動畫", "新番", "pv", "预告", "予告", "正式pv", "ティザー",
+    )
 
     fun meaningfulCharCount(text: String): Int {
         val stripped = text.replace(Regex("[\\s\\p{Punct}／＼【】「」『』（）()\\[\\]・…—\\-~～|/\\\\]+"), "")
         return TitleNormalizer.key(stripped).length
     }
 
+    fun isGenericAnimeTitle(title: String?): Boolean {
+        val key = TitleNormalizer.key(cleanSearchTitle(title.orEmpty()))
+        return key.isBlank() || key in genericTitles
+    }
+
     fun isSearchableAnimeTitle(title: String?): Boolean =
-        meaningfulCharCount(title.orEmpty()) >= 2
+        meaningfulCharCount(title.orEmpty()) >= 2 && !isGenericAnimeTitle(title)
+
+    fun cleanSearchTitle(title: String): String =
+        title.replace(Regex("[!！?？#＃/／\\\\|:：~～・『』「」【】\\[\\]()（）\"“”'‘’]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
     fun extractTweetTitle(text: String): String {
         val lines = text.split(Regex("\\r\\n|\\n|\\r"))
         for (line in lines) {
             val cleaned = line.trim()
             if (cleaned.isBlank() || decorativeLine.matches(cleaned)) continue
-            if (meaningfulCharCount(cleaned) < 2) continue
+            if (meaningfulCharCount(cleaned) < 2 || isGenericAnimeTitle(cleaned)) continue
             return cleaned.take(80)
         }
-        val fallback = lines.map { it.trim() }.filter { meaningfulCharCount(it) >= 2 }.joinToString(" ")
+        val quoted = Regex("[『「](.+?)[』」]").find(text)?.groupValues?.getOrNull(1)?.trim()
+        if (!quoted.isNullOrBlank() && isSearchableAnimeTitle(quoted)) return quoted.take(80)
+        val fallback = lines.map { it.trim() }.filter { isSearchableAnimeTitle(it) }.joinToString(" ")
         return fallback.take(80).ifBlank { text.trim().take(80) }
     }
 }

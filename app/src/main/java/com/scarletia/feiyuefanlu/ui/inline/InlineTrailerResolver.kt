@@ -101,6 +101,8 @@ class InlineTrailerResolver(
                         videoKey = key,
                         title = resolvedItem.displayTitle,
                         externalUrl = trailer.bilibiliWebUrl,
+                        bvid = trailer.bilibiliBvid,
+                        episodeId = trailer.bilibiliEpisodeId,
                     )
                 )
             }
@@ -116,6 +118,7 @@ class InlineTrailerResolver(
                     videoKey = cand.bvid,
                     title = cand.title,
                     externalUrl = "https://www.bilibili.com/video/${cand.bvid}",
+                    bvid = cand.bvid,
                 )
             )
         }
