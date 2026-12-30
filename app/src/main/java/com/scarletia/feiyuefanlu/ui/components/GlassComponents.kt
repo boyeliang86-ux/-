@@ -57,8 +57,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -396,9 +403,12 @@ fun BoxScope.FloatingGlassNav(
     selectedIndex: Int,
     unread: Int,
     enabled: Boolean = true,
+    haptics: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
     val c = LocalFeiyueColors.current
+    val haptic = LocalHapticFeedback.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     val base = Modifier
         .align(Alignment.BottomCenter)
         .navigationBarsPadding()
@@ -415,17 +425,34 @@ fun BoxScope.FloatingGlassNav(
             val slotPx = with(density) { slot.toPx() }
             val widthPx = with(density) { maxWidth.toPx() }
             var dragging by remember { mutableStateOf(false) }
-            var dragX by remember { mutableFloatStateOf(0f) }
+            var fingerX by remember { mutableFloatStateOf(0f) }
+            var dragDx by remember { mutableFloatStateOf(0f) }
+            var hoverIndex by remember { mutableIntStateOf(selectedIndex) }
+            var suppressClick by remember { mutableStateOf(false) }
+            val targetOffset = if (dragging) {
+                DockDrag.highlightOffset(fingerX, widthPx, dockTabs.size)
+            } else {
+                DockDrag.slotOffset(selectedIndex, widthPx, dockTabs.size)
+            }
             val animatedX by animateFloatAsState(
-                targetValue = selectedIndex.coerceIn(0, dockTabs.lastIndex) * slotPx,
+                targetValue = targetOffset,
                 animationSpec = spring(dampingRatio = 1f, stiffness = 1500f, visibilityThreshold = 0.01f),
                 label = "dock-highlight",
             )
-            val highlightX = if (dragging) dragX else animatedX
+            val highlightX = if (dragging) targetOffset else animatedX
+            val stretchTarget = if (dragging) DockDrag.stretchPx(slotPx, dragDx) else 0f
+            val animatedStretch by animateFloatAsState(
+                targetValue = stretchTarget,
+                animationSpec = spring(dampingRatio = 1f, stiffness = 1500f, visibilityThreshold = 0.01f),
+                label = "dock-stretch",
+            )
+            val stretchPx = if (dragging) stretchTarget else animatedStretch
+            val stretchDp = with(density) { stretchPx.toDp() }
+            val drawnOffset = if (dragDx < 0f) highlightX - stretchPx else highlightX
             Box(
                 Modifier
-                    .offset { IntOffset(highlightX.toInt(), 0) }
-                    .width(slot)
+                    .offset { IntOffset(drawnOffset.toInt(), 0) }
+                    .width(slot + stretchDp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(22.dp))
                     .background(c.accentSoft)
@@ -433,24 +460,70 @@ fun BoxScope.FloatingGlassNav(
             Row(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(enabled, widthPx) {
+                    .pointerInput(enabled, widthPx, haptics, touchSlop) {
                         if (!enabled) return@pointerInput
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                dragging = true
-                                val resisted = DockDrag.resistedFingerX(offset.x, widthPx, dockTabs.size)
-                                dragX = DockDrag.highlightOffset(resisted, widthPx, dockTabs.size)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                val resisted = DockDrag.resistedFingerX(change.position.x, widthPx, dockTabs.size)
-                                dragX = DockDrag.highlightOffset(resisted, widthPx, dockTabs.size)
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                onSelect(DockDrag.snapIndexFromHighlight(dragX, widthPx, dockTabs.size))
-                            },
-                            onDragCancel = { dragging = false },
-                        )
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var last = down.position
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var localDrag = false
+                            suppressClick = false
+                            dragDx = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                    if (localDrag) {
+                                        change.consume()
+                                        val snap = DockDrag.snapIndexFromHighlight(
+                                            DockDrag.highlightOffset(fingerX, widthPx, dockTabs.size),
+                                            widthPx,
+                                            dockTabs.size,
+                                        )
+                                        onSelect(snap)
+                                        if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        dragging = false
+                                        dragDx = 0f
+                                        suppressClick = true
+                                    }
+                                    break
+                                }
+                                val dx = change.position.x - last.x
+                                val dy = change.position.y - last.y
+                                last = change.position
+                                totalDx += dx
+                                totalDy += dy
+                                if (!localDrag) {
+                                    if (DockDrag.isVerticalGesture(totalDx, totalDy, touchSlop)) break
+                                    if (DockDrag.isHorizontalDrag(totalDx, totalDy, touchSlop)) {
+                                        localDrag = true
+                                        dragging = true
+                                        suppressClick = true
+                                        fingerX = DockDrag.resistedFingerX(change.position.x, widthPx, dockTabs.size)
+                                        dragDx = dx
+                                        hoverIndex = DockDrag.snapIndexFromHighlight(
+                                            DockDrag.highlightOffset(fingerX, widthPx, dockTabs.size),
+                                            widthPx,
+                                            dockTabs.size,
+                                        )
+                                    }
+                                } else {
+                                    change.consume()
+                                    fingerX = DockDrag.resistedFingerX(change.position.x, widthPx, dockTabs.size)
+                                    dragDx = dx
+                                    val next = DockDrag.snapIndexFromHighlight(
+                                        DockDrag.highlightOffset(fingerX, widthPx, dockTabs.size),
+                                        widthPx,
+                                        dockTabs.size,
+                                    )
+                                    if (next != hoverIndex) {
+                                        hoverIndex = next
+                                        if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            }
+                        }
                     },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +537,12 @@ fun BoxScope.FloatingGlassNav(
                     )
                     Column(
                         Modifier.clip(RoundedCornerShape(22.dp))
-                            .clickable(enabled = enabled) { onSelect(index) }
+                            .clickable(enabled = enabled) {
+                                if (!suppressClick) {
+                                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(index)
+                                }
+                            }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {

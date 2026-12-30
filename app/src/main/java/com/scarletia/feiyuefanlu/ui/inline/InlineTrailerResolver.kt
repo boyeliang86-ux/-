@@ -81,7 +81,7 @@ class InlineTrailerResolver(
         if (trailer.hasBilibiliVideo) {
             val key = trailer.bilibiliBvid ?: "ep${trailer.bilibiliEpisodeId}"
             val embed = when {
-                trailer.bilibiliEpisodeId != null && trailer.bilibiliEpisodeId > 0 && trailer.bilibiliBvid.isNullOrBlank() ->
+                trailer.bilibiliEpisodeId != null && trailer.bilibiliEpisodeId > 0 ->
                     "https://www.bilibili.com/blackboard/webplayer/mbplayer.html?episodeId=${trailer.bilibiliEpisodeId}&page=1&high_quality=1&danmaku=0&autoplay=1&as_wide=1"
                 !trailer.bilibiliBvid.isNullOrBlank() ->
                     BilibiliPvUrls.mbPlayer(trailer.bilibiliBvid, autoplay = true, danmaku = false)

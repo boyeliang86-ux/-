@@ -302,13 +302,19 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                                 )
                             }
                         }
+                        val dockLocked = selectedAnime != null ||
+                            showSettings ||
+                            showFilter ||
+                            showSeasonPicker ||
+                            showSearch ||
+                            pendingImportRaw != null
                         if (!showSearch) {
                             FloatingGlassNav(
                                 selectedIndex = currentTab.ordinal,
                                 unread = feedState.unread,
-                                enabled = selectedAnime == null,
+                                enabled = !dockLocked,
+                                haptics = settings.haptics,
                                 onSelect = {
-                                    haptic()
                                     currentTab = MainTab.entries[it]
                                     if (currentTab == MainTab.FEED) vm.markFeedSeen()
                                 },

@@ -288,9 +288,14 @@ object DockDrag {
     fun highlightOffset(fingerX: Float, width: Float, count: Int): Float {
         if (count <= 0 || width <= 0f) return 0f
         val slot = width / count
-        val start = fingerX - slot / 2f
-        val maxStart = (width - slot).coerceAtLeast(0f)
-        return start.coerceIn(0f, maxStart)
+        val raw = fingerX - slot / 2f
+        val min = 0f
+        val max = (width - slot).coerceAtLeast(0f)
+        return when {
+            raw < min -> min + (raw - min)
+            raw > max -> max + (raw - max)
+            else -> raw
+        }
     }
 
     fun highlightCenter(offset: Float, width: Float, count: Int): Float {
@@ -324,6 +329,12 @@ object DockDrag {
 
     fun isClick(dx: Float, dy: Float, slop: Float): Boolean =
         kotlin.math.abs(dx) < slop && kotlin.math.abs(dy) < slop
+
+    fun isHorizontalDrag(dx: Float, dy: Float, slop: Float): Boolean =
+        kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy)
+
+    fun isVerticalGesture(dx: Float, dy: Float, slop: Float): Boolean =
+        kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)
 }
 
 object FeedClassifier {
