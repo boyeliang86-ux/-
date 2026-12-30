@@ -337,6 +337,43 @@ object DockDrag {
         kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)
 }
 
+object FeedText {
+    private val decorativeLine = Regex("^[\\s\\p{Punct}／＼【】「」『』（）()\\[\\]・…—\\-~～|/\\\\]+$")
+
+    fun meaningfulCharCount(text: String): Int {
+        val stripped = text.replace(Regex("[\\s\\p{Punct}／＼【】「」『』（）()\\[\\]・…—\\-~～|/\\\\]+"), "")
+        return TitleNormalizer.key(stripped).length
+    }
+
+    fun isSearchableAnimeTitle(title: String?): Boolean =
+        meaningfulCharCount(title.orEmpty()) >= 2
+
+    fun extractTweetTitle(text: String): String {
+        val lines = text.split(Regex("\\r\\n|\\n|\\r"))
+        for (line in lines) {
+            val cleaned = line.trim()
+            if (cleaned.isBlank() || decorativeLine.matches(cleaned)) continue
+            if (meaningfulCharCount(cleaned) < 2) continue
+            return cleaned.take(80)
+        }
+        val fallback = lines.map { it.trim() }.filter { meaningfulCharCount(it) >= 2 }.joinToString(" ")
+        return fallback.take(80).ifBlank { text.trim().take(80) }
+    }
+}
+
+object FeedFilter {
+    fun apply(items: List<FeedItem>, filter: String): List<FeedItem> = items.filter { item ->
+        when (filter) {
+            "X" -> item.source == FeedSource.X
+            "B站" -> item.source == FeedSource.BILIBILI
+            "YouTube" -> item.source == FeedSource.YOUTUBE
+            "预告" -> item.kind == FeedKind.TRAILER
+            "情报" -> item.kind == FeedKind.NEWS
+            else -> true
+        }
+    }
+}
+
 object FeedClassifier {
     private val trailerTokens = listOf(
         "pv", "cm", "预告", "予告", "正式预告", "本预告", "先导", "特报",

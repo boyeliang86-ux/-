@@ -88,7 +88,7 @@ import com.scarletia.feiyuefanlu.ui.components.HomeTopBar
 import com.scarletia.feiyuefanlu.ui.components.PageHeader
 import com.scarletia.feiyuefanlu.ui.components.RestoredChip
 import com.scarletia.feiyuefanlu.ui.components.RestoredEmptyState
-import com.scarletia.feiyuefanlu.ui.components.RestoredLandscapeAnimeCard
+import com.scarletia.feiyuefanlu.ui.components.RestoredPortraitAnimeCard
 import com.scarletia.feiyuefanlu.ui.components.RestoredStatusBadge
 import com.scarletia.feiyuefanlu.ui.components.RestoredWeekdayRow
 import com.scarletia.feiyuefanlu.ui.components.bottomDockClearance
@@ -146,14 +146,14 @@ fun SeasonScreen(
             loading && items.isEmpty() -> RestoredEmptyState("正在取回本季新番…", "会优先读取本地缓存，过期后再联网更新。")
             items.isEmpty() -> RestoredEmptyState("暂无匹配的新番", "试试切换季度或清空筛选条件。")
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 300.dp),
+                columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomDockClearance()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(items, key = { it.id }) { item ->
-                    RestoredLandscapeAnimeCard(
+                    RestoredPortraitAnimeCard(
                         item = item,
                         record = watchRecords[item.id],
                         weekdayLabel = { WeekdayParser.zhLabel(it) },
@@ -594,7 +594,14 @@ fun DetailScreen(
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             RestoredChip("播放预告", true, onClick = onPlayTrailer)
             RestoredChip("去 B 站看官方 PV", false) {
-                UsageLogger.logBilibiliPvPlayback(item.trailer.bilibiliBvid ?: item.id, BilibiliPvPlaybackEvent.OPEN_EXTERNAL, item.displayTitle)
+                UsageLogger.logBilibiliPvPlayback(
+                    videoId = item.trailer.bilibiliBvid
+                        ?: item.trailer.bilibiliEpisodeId?.takeIf { it > 0 }?.let { "ep$it" }
+                        ?: item.trailer.youtubeId
+                        ?: item.id,
+                    event = BilibiliPvPlaybackEvent.OPEN_EXTERNAL,
+                    title = item.displayTitle,
+                )
                 openExternalUrl(context, item.trailer.bilibiliAppUrl, item.trailer.bilibiliWebUrl)
             }
         }

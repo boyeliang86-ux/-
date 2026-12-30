@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +57,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -290,6 +293,79 @@ fun RestoredStatusBadge(status: WatchStatus, modifier: Modifier = Modifier) {
         modifier = modifier.clip(RoundedCornerShape(999.dp)).background(bg)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
+}
+
+@Composable
+fun RestoredPortraitAnimeCard(
+    item: AnimeItem,
+    record: WatchRecord?,
+    weekdayLabel: (Int?) -> String,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val c = LocalFeiyueColors.current
+    val poster = item.coverLargeUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl
+    GlassSurface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column {
+            Box {
+                AsyncImage(
+                    model = poster,
+                    contentDescription = item.displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.72f)
+                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                        .background(Color(0xFF2A1218)),
+                )
+                val badge = when {
+                    item.airWeekday != null -> weekdayLabel(item.airWeekday)
+                    item.score != null -> String.format(Locale.getDefault(), "★ %.1f", item.score)
+                    else -> null
+                }
+                if (badge != null) {
+                    Text(
+                        badge, color = Color.White, fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xAD0B0B0D))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                Box(Modifier.matchParentSize()) {
+                    Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) {
+                        PreviewPlayButton(onClick = onPlay)
+                    }
+                }
+            }
+            Column(Modifier.padding(10.dp)) {
+                Text(
+                    item.displayTitle, color = c.textPrimary, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                val genre = item.tags.filter { it.length <= 6 }.take(2).joinToString(" · ").ifBlank { item.platform }
+                val episodes = item.episodes?.let { "$it 话" } ?: "集数未定"
+                Text(
+                    "$genre · $episodes",
+                    color = c.textMuted, fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (record == null) {
+                    AddWatchButton(onAdd)
+                } else {
+                    RestoredStatusBadge(record.status)
+                }
+            }
+        }
+    }
 }
 
 @Composable

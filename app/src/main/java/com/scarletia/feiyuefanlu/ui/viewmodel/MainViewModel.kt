@@ -175,7 +175,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFeedFilter(filter: String) {
         _feedFilter.value = filter
-        UsageLogger.logAnimeFilter(mapOf("feedFilter" to filter), feedState.value.snapshot.items.size)
+        val count = com.scarletia.feiyuefanlu.domain.FeedFilter.apply(feedState.value.snapshot.items, filter).size
+        UsageLogger.logAnimeFilter(mapOf("feedFilter" to filter), count)
     }
 
     fun setTrailerFilter(filter: String) {
@@ -214,14 +215,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun synthesizeFromFeed(item: FeedItem): AnimeItem {
-        var trailer = TrailerFactory.create(item.youtubeId, TrailerSource.NONE, item.relatedTitle ?: item.title, item.title)
+        val cleanedTitle = com.scarletia.feiyuefanlu.domain.FeedText.extractTweetTitle(item.summary.ifBlank { item.title })
+        var trailer = TrailerFactory.create(item.youtubeId, TrailerSource.NONE, item.relatedTitle ?: cleanedTitle, item.title)
             .copy(watchUrl = item.url, thumbnailUrl = item.coverUrl.ifBlank { item.relatedCoverUrl })
         if (!item.bilibiliBvid.isNullOrBlank()) {
             trailer = TrailerFactory.withBilibiliVideo(trailer, item.bilibiliBvid, null)
         }
         return AnimeItem(
             id = item.relatedAnimeId ?: item.id,
-            titleCn = item.relatedTitle ?: item.title,
+            titleCn = item.relatedTitle ?: cleanedTitle.ifBlank { item.title },
             titleJa = item.title,
             coverUrl = item.coverUrl.ifBlank { item.relatedCoverUrl.orEmpty() },
             summary = item.summary,
@@ -319,6 +321,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onInlinePlayerError(reason: String) {
         val state = _inlineTrailerState.value as? InlineTrailerUiState.Playing ?: return
         UsageLogger.logBilibiliPvPlayback(state.activeSource.videoKey, BilibiliPvPlaybackEvent.ERROR, _selectedAnime.value?.displayTitle)
+        UsageLogger.log(
+            com.scarletia.feiyuefanlu.usagelog.UsageLogCategory.BILIBILI_PV,
+            "inline_fallback",
+            mapOf(
+                "from" to state.activeSource.videoKey,
+                "reason" to reason,
+                "remaining" to state.fallbackQueue.size,
+            ),
+        )
         if (state.fallbackQueue.isEmpty()) {
             _inlineTrailerState.value = InlineTrailerUiState.Unavailable(state.animeId)
             if (!unavailableToasted) {

@@ -66,7 +66,8 @@ object UsageLogFormat {
     private val email = Regex("""(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
     private val phone = Regex("""(?<![0-9])1[3-9][0-9]{9}(?![0-9])""")
 
-    internal fun isSensitiveKey(key: String): Boolean = sensitiveKey.containsMatchIn(key)
+    internal fun isSensitiveKey(key: String): Boolean =
+        sensitiveKey.containsMatchIn(key) || key.equals("key", ignoreCase = true)
 
     /** 对常见凭据、URL 参数、邮箱和中国大陆手机号进行脱敏。 */
     fun redact(input: String): String {
@@ -87,7 +88,7 @@ object UsageLogFormat {
         return text
     }
 
-    /** 保留协议、主机和路径，移除 URL 用户信息，并隐藏全部查询参数值及片段。 */
+    /** 保留协议、主机、路径和公开查询参数；仅隐藏敏感参数值、用户信息和片段。 */
     fun redactUrl(input: String): String {
         val schemeEnd = input.indexOf("://")
         if (schemeEnd < 0) return input
@@ -115,8 +116,11 @@ object UsageLogFormat {
                 query.split('&').joinToString("&") { part ->
                     if (part.isEmpty()) "" else {
                         val key = part.substringBefore('=')
-                        // 没有等号的查询项可能本身就是敏感值。
-                        if (part.contains('=')) key + "=" + MASK else MASK
+                        when {
+                            !part.contains('=') -> MASK
+                            isSensitiveKey(key) -> key + "=" + MASK
+                            else -> part
+                        }
                     }
                 }
             )

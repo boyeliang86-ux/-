@@ -118,16 +118,7 @@ fun FeedTimelineScreen(
 ) {
     val colors = LocalFeiyueColors.current
     val items = remember(feedState.snapshot.items, filter) {
-        feedState.snapshot.items.filter { item ->
-            when (filter) {
-                "X" -> item.source.zh == "X"
-                "B站" -> item.source.zh == "B站"
-                "YouTube" -> item.source.zh == "YouTube"
-                "预告" -> item.kind.zh == "预告"
-                "情报" -> item.kind.zh == "情报"
-                else -> true
-            }
-        }
+        com.scarletia.feiyuefanlu.domain.FeedFilter.apply(feedState.snapshot.items, filter)
     }
     val listState = rememberLazyListState()
     val nearTop by remember {

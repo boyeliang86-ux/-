@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -44,6 +45,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.scarletia.feiyuefanlu.bilibilipv.BilibiliNavigationPolicy
 import com.scarletia.feiyuefanlu.bilibilipv.BilibiliWebCookies
+import com.scarletia.feiyuefanlu.usagelog.BilibiliPvPlaybackEvent
+import com.scarletia.feiyuefanlu.usagelog.UsageLoadStatus
+import com.scarletia.feiyuefanlu.usagelog.UsageLogger
 import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -145,6 +149,23 @@ private fun InlineTrailerPlayerBody(
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                    UsageLogger.log(
+                                        com.scarletia.feiyuefanlu.usagelog.UsageLogCategory.BILIBILI_PV,
+                                        "webview_console",
+                                        mapOf(
+                                            "videoId" to playable.videoKey,
+                                            "message" to consoleMessage.message(),
+                                            "source" to consoleMessage.sourceId(),
+                                            "line" to consoleMessage.lineNumber(),
+                                        ),
+                                        com.scarletia.feiyuefanlu.usagelog.UsageLogLevel.ERROR,
+                                    )
+                                }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
+
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 val activity = ctx.findActivity() ?: return
                                 val decor = activity.window.decorView as ViewGroup
@@ -178,6 +199,11 @@ private fun InlineTrailerPlayerBody(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 buffering = false
+                                UsageLogger.logBilibiliPvPlayback(
+                                    videoId = playable.videoKey,
+                                    event = BilibiliPvPlaybackEvent.PLAY,
+                                    title = playable.title,
+                                )
                                 onReady()
                                 view ?: return
                                 applyMute(view, playable, isMuted)
@@ -195,7 +221,14 @@ private fun InlineTrailerPlayerBody(
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 if (request?.isForMainFrame == true && !failed) {
                                     failed = true
-                                    onFailure(error?.description?.toString() ?: "加载失败")
+                                    val reason = error?.description?.toString() ?: "加载失败"
+                                    UsageLogger.logBilibiliPvPlayback(
+                                        videoId = playable.videoKey,
+                                        event = BilibiliPvPlaybackEvent.ERROR,
+                                        title = playable.title,
+                                        error = IllegalStateException(reason),
+                                    )
+                                    onFailure(reason)
                                 }
                             }
 
@@ -207,6 +240,12 @@ private fun InlineTrailerPlayerBody(
                                 val code = errorResponse?.statusCode ?: 0
                                 if (request?.isForMainFrame == true && code >= 400 && !failed) {
                                     failed = true
+                                    UsageLogger.logBilibiliPvPlayback(
+                                        videoId = playable.videoKey,
+                                        event = BilibiliPvPlaybackEvent.ERROR,
+                                        title = playable.title,
+                                        error = IllegalStateException("HTTP $code"),
+                                    )
                                     onFailure("HTTP $code")
                                 }
                             }

@@ -311,8 +311,7 @@ class FeedRemoteClient(
                 userScreen.isBlank() -> "https://x.com/i/status/$id"
                 else -> "https://x.com/$userScreen/status/$id"
             }
-            val title = text.split(Regex("\\r\\n|\\n|\\r")).firstOrNull { it.isNotBlank() }?.trim()?.take(80)
-                ?: text.take(80)
+            val title = com.scarletia.feiyuefanlu.domain.FeedText.extractTweetTitle(text)
             FeedItem(
                 id = "x:$id",
                 source = FeedSource.X,

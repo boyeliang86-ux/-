@@ -6,6 +6,7 @@ import com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvUrls
 import com.scarletia.feiyuefanlu.bilibilipv.BilibiliWebCookies
 import com.scarletia.feiyuefanlu.bilibilipv.TrailerRequest
 import com.scarletia.feiyuefanlu.domain.AnimeItem
+import com.scarletia.feiyuefanlu.domain.FeedText
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -47,21 +48,26 @@ class InlineTrailerResolver(
                 runCatching { resolveDirect(item) }.getOrDefault(item)
             } ?: item
         }
+        val searchTitle = item.titleCn.ifBlank { item.displayTitle }
         val named = async {
-            withTimeoutOrNull(config.nameSearchTimeoutMs) {
-                runCatching {
-                    nameSearch.search(
-                        TrailerRequest(
-                            AnimePvQuery(
-                                titleCn = item.titleCn.ifBlank { item.displayTitle },
-                                titleJa = item.titleJa.ifBlank { null },
-                                aliases = item.aliases,
-                                premiereDate = item.premiereDate,
-                                animeId = item.id,
+            if (!FeedText.isSearchableAnimeTitle(searchTitle) && !FeedText.isSearchableAnimeTitle(item.titleJa)) {
+                null
+            } else {
+                withTimeoutOrNull(config.nameSearchTimeoutMs) {
+                    runCatching {
+                        nameSearch.search(
+                            TrailerRequest(
+                                AnimePvQuery(
+                                    titleCn = searchTitle,
+                                    titleJa = item.titleJa.ifBlank { null },
+                                    aliases = item.aliases,
+                                    premiereDate = item.premiereDate,
+                                    animeId = item.id,
+                                )
                             )
                         )
-                    )
-                }.getOrNull()
+                    }.getOrNull()
+                }
             }
         }
         val resolvedItem = direct.await()
