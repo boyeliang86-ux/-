@@ -629,7 +629,7 @@ fun DetailScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     RestoredChip("播放预告", true, onClick = onPlayTrailer)
-                    RestoredChip("去 B 站看官方 PV", false) {
+                    RestoredChip(if (resolvedBvid.isNullOrBlank()) "去 B 站搜索" else "去 B 站看官方 PV", false) {
                         UsageLogger.logBilibiliPvPlayback(
                             videoId = resolvedBvid
                                 ?: resolvedEpisode?.takeIf { it > 0 }?.let { "ep$it" }
@@ -639,10 +639,21 @@ fun DetailScreen(
                             event = BilibiliPvPlaybackEvent.OPEN_EXTERNAL,
                             title = item.displayTitle,
                         )
+                        val searchTitle = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(item.displayTitle)
+                            .ifBlank { item.displayTitle }
                         val web = resolvedBvid?.let { "https://www.bilibili.com/video/$it" }
                             ?: item.trailer.bilibiliWebUrl
+                            ?: "https://search.bilibili.com/all?keyword=${java.net.URLEncoder.encode("$searchTitle PV", "UTF-8")}"
                         openExternalUrl(context, item.trailer.bilibiliAppUrl, web)
                     }
+                }
+                if (inlineState is InlineTrailerUiState.Unavailable) {
+                    Text(
+                        "暂无匹配预告",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text("追番状态", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))

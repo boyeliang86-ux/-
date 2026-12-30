@@ -11,8 +11,8 @@ class BilibiliPvQueryCleanTest {
             AnimePvQuery(titleCn = "BanG Dream! MyGO!!!!! // Ave Mujica"),
         )
         assertTrue(queries.any { it.contains("BanG Dream MyGO Ave Mujica") && it.contains("PV") })
-        assertTrue(queries.any { it.contains("MyGO Ave Mujica") })
         assertFalse(queries.any { it.contains("!!!!!") || it.contains("//") })
+        assertTrue(queries.size <= 3)
     }
 
     @Test

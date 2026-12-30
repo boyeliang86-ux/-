@@ -176,11 +176,25 @@ object UsageLogger {
         resultCount: Int? = null,
         durationMs: Long? = null,
         status: UsageLoadStatus = UsageLoadStatus.SUCCESS,
-        error: Throwable? = null
+        error: Throwable? = null,
+        selectedBvid: String? = null,
+        selectedTitle: String? = null,
+        selectedDurationSec: Int? = null,
+        matchedQuery: String? = null,
+        candidateCount: Int? = null,
+        passedCount: Int? = null,
+        rejectSummary: String? = null,
     ): Boolean {
         val fields = searchFields(query, resultCount).toMutableMap()
         fields["durationMs"] = durationMs
         fields["status"] = status.name
+        fields["selectedBvid"] = selectedBvid
+        fields["selectedTitle"] = selectedTitle
+        fields["selectedDurationSec"] = selectedDurationSec
+        fields["matchedQuery"] = matchedQuery
+        fields["candidateCount"] = candidateCount
+        fields["passedCount"] = passedCount
+        fields["rejectSummary"] = rejectSummary
         return log(
             UsageLogCategory.BILIBILI_PV, "bilibili_pv_search", fields,
             levelFor(status, error), error

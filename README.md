@@ -6,7 +6,7 @@
 
 | 项目 | 信息 |
 | --- | --- |
-| 当前版本 | v1.3.2（versionCode 8） |
+| 当前版本 | v1.3.3（versionCode 9） |
 | 包名 | `com.scarletia.feiyuefanlu` |
 | 系统要求 | Android 8.0（API 26）及以上 |
 | 目标系统 | Android 15（API 35） |
@@ -15,7 +15,7 @@
 
 ## 本版更新亮点
 
-> v1.3.2 将详情页改回浮层液态玻璃卡片，预告优先走 B 站 HTML5 MP4 原生播放，并清洗带连续标点的搜索词。首页继续使用双列竖版海报，预告页和详情头图保持 16:9。
+> v1.3.3 收紧 B 站按名搜 PV：标题必须命中动画核心名，时长和正片/歌词黑名单直接淘汰，已有 BV 不再拿 URL 去搜。没有合格结果时显示暂无匹配预告。
 
 ### 液态玻璃视觉与系统栏适配
 
@@ -135,7 +135,7 @@
 
 ### 获取安装包
 
-可直接使用本仓库中的预编译安装包 [`releases/feiyuefanlu-v1.3.2.apk`](releases/feiyuefanlu-v1.3.2.apk)。安装需 Android 8.0（API 26）及以上。
+可直接使用本仓库中的预编译安装包 [`releases/feiyuefanlu-v1.3.3.apk`](releases/feiyuefanlu-v1.3.3.apk)。安装需 Android 8.0（API 26）及以上。
 
 ### 环境要求
 

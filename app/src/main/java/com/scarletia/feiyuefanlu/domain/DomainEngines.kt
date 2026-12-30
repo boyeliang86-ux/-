@@ -354,12 +354,32 @@ object FeedText {
     }
 
     fun isSearchableAnimeTitle(title: String?): Boolean =
-        meaningfulCharCount(title.orEmpty()) >= 2 && !isGenericAnimeTitle(title)
+        meaningfulCharCount(title.orEmpty()) >= 2 && !isGenericAnimeTitle(title) && !isUrlLike(title)
+
+    fun isUrlLike(text: String?): Boolean {
+        val s = text?.trim().orEmpty()
+        if (s.isEmpty()) return false
+        val lower = s.lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("www.") ||
+            lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("bilibili.com") ||
+            lower.contains("b23.tv") || lower.contains("x.com/") || lower.contains("twitter.com")
+    }
 
     fun cleanSearchTitle(title: String): String =
-        title.replace(Regex("[!！?？#＃/／\\\\|:：~～・『』「」【】\\[\\]()（）\"“”'‘’]+"), " ")
+        title.replace(Regex("[!！?？#＃/／\\\\|:：~～・『』「」【】\\[\\]()（）\"“”'‘’《》]+"), " ")
+            .replace(Regex("(?i)tvアニメ|アニメ|动画|動畫"), " ")
+            .replace(Regex("第\\s*(?:[0-9]+|[一二三四五六七八九十])\\s*(?:季|期|部分|クール)"), " ")
+            .replace(Regex("(?i)(?:season\\s*[0-9]+|part\\s*[0-9]+)"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+    fun coreAnimeTitle(title: String?): String {
+        val raw = title?.trim().orEmpty()
+        if (raw.isBlank() || isUrlLike(raw)) return ""
+        val quoted = Regex("[『「《](.+?)[』」》]").find(raw)?.groupValues?.getOrNull(1)
+        val base = quoted?.takeIf { it.isNotBlank() } ?: raw
+        return cleanSearchTitle(base)
+    }
 
     fun extractTweetTitle(text: String): String {
         val lines = text.split(Regex("\\r\\n|\\n|\\r"))

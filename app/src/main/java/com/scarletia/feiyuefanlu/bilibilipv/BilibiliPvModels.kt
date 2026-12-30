@@ -60,6 +60,10 @@ data class BilibiliPvSearchResult(
     /** 被过滤掉的结果（含过滤原因），便于调试。 */
     val rejected: List<BilibiliPvCandidate>,
     val fromCache: Boolean = false,
+    val matchedQuery: String? = null,
+    val candidateCount: Int = 0,
+    val passedCount: Int = 0,
+    val rejectSummary: String = "",
 ) {
     val found: Boolean get() = best != null
 }

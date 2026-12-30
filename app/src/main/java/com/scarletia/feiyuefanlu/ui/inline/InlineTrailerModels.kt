@@ -58,6 +58,6 @@ sealed interface InlineTrailerUiState {
 
     data class Unavailable(
         override val animeId: String,
-        val message: String = "暂时没有可播放的预告",
+        val message: String = "暂无匹配预告",
     ) : InlineTrailerUiState
 }

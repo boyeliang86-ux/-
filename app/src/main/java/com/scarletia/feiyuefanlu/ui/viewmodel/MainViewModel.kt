@@ -215,16 +215,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun synthesizeFromFeed(item: FeedItem): AnimeItem {
-        val cleanedTitle = com.scarletia.feiyuefanlu.domain.FeedText.extractTweetTitle(item.summary.ifBlank { item.title })
-        var trailer = TrailerFactory.create(item.youtubeId, TrailerSource.NONE, item.relatedTitle ?: cleanedTitle, item.title)
-            .copy(watchUrl = item.url, thumbnailUrl = item.coverUrl.ifBlank { item.relatedCoverUrl })
+        val feedText = com.scarletia.feiyuefanlu.domain.FeedText
+        val structuredTitle = listOf(item.relatedTitle, item.title, feedText.extractTweetTitle(item.summary))
+            .mapNotNull { it?.trim()?.takeIf { title -> title.isNotBlank() && !feedText.isUrlLike(title) } }
+            .firstOrNull()
+            .orEmpty()
+        val cleanedTitle = feedText.coreAnimeTitle(structuredTitle).ifBlank { structuredTitle }
+        var trailer = TrailerFactory.create(item.youtubeId, TrailerSource.NONE, cleanedTitle.ifBlank { item.title }, item.title)
+            .copy(
+                watchUrl = item.youtubeId?.let { "https://www.youtube.com/watch?v=$it" } ?: item.url,
+                thumbnailUrl = item.coverUrl.ifBlank { item.relatedCoverUrl },
+            )
         if (!item.bilibiliBvid.isNullOrBlank()) {
             trailer = TrailerFactory.withBilibiliVideo(trailer, item.bilibiliBvid, null)
         }
         return AnimeItem(
             id = item.relatedAnimeId ?: item.id,
-            titleCn = item.relatedTitle ?: cleanedTitle.ifBlank { item.title },
-            titleJa = item.title,
+            titleCn = cleanedTitle.ifBlank { structuredTitle.ifBlank { item.title } },
+            titleJa = item.title.takeUnless { feedText.isUrlLike(it) }.orEmpty(),
             coverUrl = item.coverUrl.ifBlank { item.relatedCoverUrl.orEmpty() },
             summary = item.summary,
             trailer = trailer,
@@ -279,11 +287,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inlineJob = viewModelScope.launch {
             val start = SystemClock.elapsedRealtime()
             val queue = runCatching { resolver.resolve(item) }.getOrDefault(emptyList())
+            val search = resolver.lastSearchResult
+            val best = search?.best
             UsageLogger.logBilibiliPvSearch(
                 query = item.displayTitle,
                 resultCount = queue.size,
                 durationMs = SystemClock.elapsedRealtime() - start,
                 status = if (queue.isEmpty()) UsageLoadStatus.FAILURE else UsageLoadStatus.SUCCESS,
+                selectedBvid = best?.bvid ?: queue.firstOrNull()?.bvid,
+                selectedTitle = best?.title ?: queue.firstOrNull()?.title,
+                selectedDurationSec = best?.durationSeconds,
+                matchedQuery = search?.matchedQuery,
+                candidateCount = search?.candidateCount,
+                passedCount = search?.passedCount,
+                rejectSummary = search?.rejectSummary,
             )
             if (_selectedAnime.value?.id != item.id) return@launch
             val requested = (_inlineTrailerState.value as? InlineTrailerUiState.Resolving)?.playRequested == true || autoPlay

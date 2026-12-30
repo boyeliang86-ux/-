@@ -23,6 +23,10 @@ class InlineTrailerResolver(
     private val cache = mutableMapOf<String, CacheEntry>()
     private val locks = mutableMapOf<String, Mutex>()
 
+    @Volatile
+    var lastSearchResult: com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvSearchResult? = null
+        private set
+
     suspend fun resolve(item: AnimeItem, forceRefresh: Boolean = false): List<InlinePlayable> {
         val key = "inline:" + item.id
         val lock = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
@@ -33,6 +37,7 @@ class InlineTrailerResolver(
                     if (System.currentTimeMillis() - entry.at < ttl) return@withLock entry.queue
                 }
             }
+            lastSearchResult = null
             val queue = resolveFresh(item)
             cache[key] = CacheEntry(queue, System.currentTimeMillis(), queue.isEmpty())
             if (queue.any { it.kind != InlineSourceKind.YOUTUBE }) {
@@ -48,9 +53,14 @@ class InlineTrailerResolver(
                 runCatching { resolveDirect(item) }.getOrDefault(item)
             } ?: item
         }
-        val searchTitle = item.titleCn.ifBlank { item.displayTitle }
+        val searchTitle = FeedText.coreAnimeTitle(item.titleCn).ifBlank { FeedText.coreAnimeTitle(item.displayTitle) }
+        val alreadyHasBilibili = item.trailer.hasBilibiliVideo ||
+            item.id.startsWith("bili:BV") ||
+            !item.trailer.bilibiliBvid.isNullOrBlank()
         val named = async {
-            if (!FeedText.isSearchableAnimeTitle(searchTitle) && !FeedText.isSearchableAnimeTitle(item.titleJa)) {
+            if (alreadyHasBilibili) {
+                null
+            } else if (!FeedText.isSearchableAnimeTitle(searchTitle) && !FeedText.isSearchableAnimeTitle(FeedText.coreAnimeTitle(item.titleJa))) {
                 null
             } else {
                 withTimeoutOrNull(config.nameSearchTimeoutMs) {
@@ -58,15 +68,15 @@ class InlineTrailerResolver(
                         nameSearch.search(
                             TrailerRequest(
                                 AnimePvQuery(
-                                    titleCn = searchTitle,
-                                    titleJa = item.titleJa.ifBlank { null },
+                                    titleCn = searchTitle.ifBlank { item.titleCn },
+                                    titleJa = FeedText.coreAnimeTitle(item.titleJa).ifBlank { null },
                                     aliases = item.aliases,
                                     premiereDate = item.premiereDate,
                                     animeId = item.id,
                                 )
                             )
                         )
-                    }.getOrNull()
+                    }.getOrNull().also { lastSearchResult = it }
                 }
             }
         }

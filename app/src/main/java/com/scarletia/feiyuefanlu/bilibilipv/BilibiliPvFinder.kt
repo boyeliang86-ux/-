@@ -49,7 +49,7 @@ class InMemoryBilibiliPvCache(
 class BilibiliPvFinder(
     private val client: BilibiliPvSearchClient = BilibiliPvSearchClient(),
     private val cache: BilibiliPvCache = InMemoryBilibiliPvCache(),
-    private val maxQueries: Int = 6,
+    private val maxQueries: Int = 3,
 ) {
     private val inFlight = HashMap<String, Mutex>()
 
@@ -73,14 +73,19 @@ class BilibiliPvFinder(
         val queries = BilibiliPvMatcher.searchQueries(query).take(maxQueries)
         val pool = mutableListOf<BilibiliSearchVideo>()
         val attempts = mutableListOf<SearchAttempt>()
+        val queryOf = HashMap<String, String>()
         var successes = 0
         var lastError: BilibiliSearchException? = null
+        var matchedQuery: String? = null
 
         loop@ for ((i, q) in queries.withIndex()) {
             for (order in BilibiliPvMatcher.ordersFor(i, q)) {
                 try {
                     val page = client.searchVideos(q, order)
                     successes++
+                    page.videos.forEach { video ->
+                        if (video.bvid !in queryOf) queryOf[video.bvid] = q
+                    }
                     pool += page.videos
                     attempts += SearchAttempt(q, order ?: "totalrank", page.endpoint, page.videos.size)
                 } catch (e: BilibiliSearchException) {
@@ -89,19 +94,25 @@ class BilibiliPvFinder(
                 }
             }
             val ranked = BilibiliPvMatcher.rank(pool, query)
-            val top = ranked.candidates.firstOrNull()
-            if (top != null && (top.score ?: 0.0) >= BilibiliPvMatcher.GOOD_SCORE && BilibiliPvMatcher.isMainPv(top.title)) {
+            val best = BilibiliPvMatcher.pickBest(ranked.candidates)
+            if (best != null) {
+                matchedQuery = queryOf[best.bvid] ?: q
                 break@loop
             }
         }
         if (successes == 0 && lastError != null) throw lastError
         val ranked = BilibiliPvMatcher.rank(pool, query)
+        val best = BilibiliPvMatcher.pickBest(ranked.candidates)
         return BilibiliPvSearchResult(
             query = query,
             searches = attempts,
-            best = BilibiliPvMatcher.pickBest(ranked.candidates),
+            best = best,
             candidates = ranked.candidates,
             rejected = ranked.rejected,
+            matchedQuery = best?.let { matchedQuery ?: queryOf[it.bvid] },
+            candidateCount = ranked.candidates.size + ranked.rejected.size,
+            passedCount = ranked.candidates.size,
+            rejectSummary = BilibiliPvMatcher.rejectSummary(ranked.rejected),
         )
     }
 }

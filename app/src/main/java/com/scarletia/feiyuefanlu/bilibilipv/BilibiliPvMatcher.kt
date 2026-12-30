@@ -139,37 +139,87 @@ object BilibiliPvMatcher {
         val titles = listOfNotNull(query.titleCn, query.titleJa) + query.aliases
         var season: Int? = null
         for (t in titles) {
-            if (t.isBlank()) continue
+            if (t.isBlank() || com.scarletia.feiyuefanlu.domain.FeedText.isUrlLike(t)) continue
             val s = seasonOf(t)
             if (s != null && season == null) season = s
         }
         val names = mutableListOf<String>()
+        fun addName(raw: String) {
+            val n = norm(raw)
+            if (n.length < 2 || n in names) return
+            if (n.all { it.code < 128 } && n.length < 4) return
+            names += n
+        }
         for (t in titles) {
-            if (t.isBlank()) continue
-            var base = stripSeason(t)
-            base = base.replace(Regex("[（(][^）)]*[）)]"), " ")
-            // 「A // B」是作品名本身的一部分（如 MyGO!!!!! // Ave Mujica），不拆；
-            // 只在斜杠两侧有空格时拆分，避免把「乱马1/2」拆成「乱马1」。
-            val parts = mutableListOf(base)
-            if (!base.contains("//") && !base.contains("／／")) {
-                parts += base.split(Regex("\\s+[/／|｜]\\s+|[/／|｜]\\s+|\\s+[/／|｜]")).filter { it.isNotBlank() && it != base }
-            }
-            for (p in parts) {
-                val n = norm(p)
-                if (n.length >= 2 && n !in names) {
-                    if (n.all { it.code < 128 } && n.length < 5) continue
-                    names += n
-                }
+            if (t.isBlank() || com.scarletia.feiyuefanlu.domain.FeedText.isUrlLike(t)) continue
+            val core = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(t)
+            addName(core)
+            val stripped = stripSeason(t)
+            stripped.split(Regex("[，,、～〜~／/|｜]+")).map { it.trim() }.filter { it.isNotBlank() }.forEach { part ->
+                addName(com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(part))
             }
         }
         return names to season
+    }
+
+    fun titleHitsCore(videoTitle: String, names: List<String>): Boolean {
+        val nt = norm(cleanTitle(videoTitle))
+        if (nt.isBlank() || names.isEmpty()) return false
+        for (name in names) {
+            val ascii = name.all { it.code < 128 }
+            val minFull = if (ascii) 4 else 3
+            if (name.length >= minFull && nt.contains(name)) return true
+            if (name.length < minFull) continue
+            val hitChars = name.count { it in nt }
+            val coverage = hitChars.toDouble() / name.length
+            val longest = longestCommonSubstring(name, nt)
+            val needRun = if (ascii) 4 else 3
+            if (coverage >= 0.60 && longest >= needRun) return true
+        }
+        return false
+    }
+
+    private fun longestCommonSubstring(a: String, b: String): Int {
+        if (a.isEmpty() || b.isEmpty()) return 0
+        var best = 0
+        val dp = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            var prev = 0
+            for (j in 1..b.length) {
+                val tmp = dp[j]
+                dp[j] = if (a[i - 1] == b[j - 1]) prev + 1 else 0
+                if (dp[j] > best) best = dp[j]
+                prev = tmp
+            }
+        }
+        return best
+    }
+
+    fun rejectSummary(rejected: List<BilibiliPvCandidate>): String {
+        var title = 0
+        var duration = 0
+        var blacklist = 0
+        var signal = 0
+        var other = 0
+        for (c in rejected) {
+            val reason = c.matchReasons.joinToString(" ")
+            when {
+                reason.contains("标题未命中") -> title++
+                reason.contains("时长") -> duration++
+                reason.contains("黑名单") || reason.contains("负面") -> blacklist++
+                reason.contains("预告信号") -> signal++
+                else -> other++
+            }
+        }
+        return "filtered_by_title=$title,filtered_by_duration=$duration,filtered_by_blacklist=$blacklist,filtered_by_signal=$signal,filtered_other=$other"
     }
 
     fun isMainPv(title: String): Boolean = MAIN_PV.containsMatchIn(nfkc(title).lowercase())
 
     private fun hasPvWord(title: String): Boolean {
         val tl = nfkc(title).lowercase()
-        return PV_WORDS.any { tl.contains(it) }
+        val signals = listOf("pv", "预告", "予告", "trailer", "teaser", "先导", "宣传", "定档", "制作决定", "放送决定", "ティザー", "プロモーション", "特报")
+        return signals.any { tl.contains(it) } || Regex("(^|[^a-z])cm([^a-z]|$)").containsMatchIn(tl)
     }
 
     // ---------- 打分 ----------
@@ -193,16 +243,16 @@ object BilibiliPvMatcher {
         }
 
         val nt = norm(title)
+        if (!titleHitsCore(title, names)) return out(null, "标题未命中核心片名")
         var best = 0.0
         var hit: String? = null
         for (n in names) {
-            val s = similarity(n, nt)
+            val s = if (nt.contains(n)) 1.0 else similarity(n, nt)
             if (s > best) {
                 best = s
                 hit = n
             }
         }
-        if (best < 0.5) return out(null, "名称不匹配 " + fmt2(best))
         var score = 40 * best
         reasons += "名称匹配 " + fmt2(best) + "(" + hit + ")"
 
@@ -218,10 +268,33 @@ object BilibiliPvMatcher {
             reasons += "未标注季数(续作) -8"
         }
 
+        val hardBlacklist = listOf(
+            "全集", "合集", "无删减", "未删减", "熟肉", "生肉", "正片", "hi-res", "hires", "歌词", "中日歌词",
+            "完整版", "纯享", "翻唱", "cover", "mad", "amv", "混剪", "鬼畜", "解说", "吐槽", "盘点", "导视",
+            "新番推荐", "reaction", "片头曲", "片尾曲", "插曲", "ost", "bgm", "广播剧", "手书", "配音", "剧透",
+            "有声小说", "一口气",
+        )
+        val musicOnly = listOf("主题曲", "op", "ed")
+        val pvSignal = listOf("pv", "预告", "予告", "trailer", "teaser", "先导", "宣传", "本预告", "正式预告", "定档", "制作决定", "放送决定", "ティザー", "プロモーション")
+        val hasPvSignal = pvSignal.any { tl.contains(it) } || Regex("(^|[^a-z])cm([^a-z]|$)").containsMatchIn(tl)
+        val musicException = hasPvSignal && listOf("歌词", "纯享", "hi-res", "hires", "翻唱", "完整版").none { tl.contains(it) }
+        for (kw in hardBlacklist) if (tl.contains(kw)) return out(null, "黑名单「$kw」过滤")
+        if (Regex("全\\s*\\d+\\s*[话話集期]").containsMatchIn(tl)) return out(null, "黑名单「全集」过滤")
+        if (Regex("第\\s*\\d+\\s*[话話集]").containsMatchIn(tl) && !hasPvSignal) return out(null, "黑名单「正片分集」过滤")
+        if (!musicException) {
+            for (kw in musicOnly) {
+                if (kw.length <= 2) {
+                    if (Regex("(^|[^a-z])$kw([^a-z]|$)").containsMatchIn(tl)) return out(null, "黑名单「$kw」过滤")
+                } else if (tl.contains(kw)) {
+                    return out(null, "黑名单「$kw」过滤")
+                }
+            }
+        }
         for (kw in HARD_NEG) if (tl.contains(kw)) return out(null, "负面词「$kw」过滤")
-        if (EPISODE_PREVIEW.containsMatchIn(tl)) return out(null, "单集预告过滤")
-        if (dur in 1 until 10) return out(null, "时长过短 " + dur + "s")
-        if (dur > 480) return out(null, "时长过长 " + dur + "s")
+        if (EPISODE_PREVIEW.containsMatchIn(tl) && !hasPvSignal) return out(null, "单集预告过滤")
+        if (!hasPvSignal) return out(null, "缺少预告信号词")
+        if (dur in 1..14) return out(null, "时长过短 " + dur + "s")
+        if (dur > 420) return out(null, "时长过长 " + dur + "s")
 
         var hits = STRONG_PV.filter { tl.contains(it.first) }
         if (tl.contains("先导") || tl.contains("ティザー") || tl.contains("超先导")) {
@@ -296,11 +369,14 @@ object BilibiliPvMatcher {
         }
 
         when {
-            dur in 30..150 -> { score += 12; reasons += "时长黄金区间 " + dur + "s +12" }
-            dur in 15..29 || dur in 151..240 -> { score += 6; reasons += "时长合理 " + dur + "s +6" }
+            dur in 30..180 -> { score += 12; reasons += "时长黄金区间 " + dur + "s +12" }
+            dur in 15..29 || dur in 181..240 -> { score += 6; reasons += "时长合理 " + dur + "s +6" }
             dur in 241..360 -> { score -= 8; reasons += "时长偏长 " + dur + "s -8" }
             dur > 360 -> { score -= 25; reasons += "时长超过 6 分钟 " + dur + "s -25" }
-            dur in 10..14 -> { score -= 6; reasons += "时长偏短 " + dur + "s -6" }
+        }
+        if (tl.contains("正式pv") || tl.contains("本pv") || tl.contains("先导pv") || tl.contains("第1弹") || tl.contains("第2弹") || tl.contains("官方") || tl.contains("中字") || tl.contains("制作决定")) {
+            score += 8
+            reasons += "正式/官方预告加分 +8"
         }
 
         if (play > 0) {
@@ -335,44 +411,41 @@ object BilibiliPvMatcher {
         return Ranked(ok, bad, names, season)
     }
 
-    /** 最佳匹配：得分达到阈值，且标题含 PV/预告 类关键词。 */
+    /** 最佳匹配：只从通过硬门槛的候选里取最高分，没有合格结果就返回空。 */
     fun pickBest(ranked: List<BilibiliPvCandidate>): BilibiliPvCandidate? =
-        ranked.firstOrNull { (it.score ?: 0.0) >= ACCEPT_SCORE && hasPvWord(it.title) }
+        ranked.firstOrNull { it.score != null && hasPvWord(it.title) }
 
-    /** 搜索词序列。先清洗连续标点，再按完整标题、缩短标题逐级回退。 */
+    /** 搜索词序列：清洗后的中文核心名 PV / 预告，必要时再试日文核心名。 */
     fun searchQueries(query: AnimePvQuery): List<String> {
         val qs = mutableListOf<String>()
         fun add(q: String) {
             val s = WS_REGEX.replace(q, " ").trim()
             if (s.isEmpty() || s in qs) return
-            val core = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(
-                s.replace(Regex("\\s*(动画)?\\s*(PV|预告)\\s*$", RegexOption.IGNORE_CASE), ""),
+            if (com.scarletia.feiyuefanlu.domain.FeedText.isUrlLike(s)) return
+            val core = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(
+                s.replace(Regex("\\s*(动画)?\\s*(PV|预告|予告)\\s*$", RegexOption.IGNORE_CASE), ""),
             )
             if (!com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(core)) return
             qs += s
         }
-        val raw = query.titleCn.trim().ifEmpty { query.titleJa.orEmpty().trim() }
-        val cn = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(raw)
+        val cn = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(query.titleCn)
+        val ja = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(query.titleJa)
         if (com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(cn)) {
             add("$cn PV")
-            add("$cn 动画 PV")
-            val tokens = cn.split(' ').filter { it.isNotBlank() }
-            if (tokens.size >= 4) add(tokens.drop(2).joinToString(" ") + " PV")
-            if (tokens.size >= 3) add(tokens.drop(1).joinToString(" ") + " PV")
             add("$cn 预告")
         }
-        query.aliases.firstOrNull { a -> a.any { isCjk(it) } }?.let { a ->
-            val alias = com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(
-                if (seasonOf(a) != null) stripSeason(a) else a,
-            )
-            add("$alias PV")
+        if (ja.isNotBlank() && norm(ja) != norm(cn) && com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(ja)) {
+            add("$ja PV")
         }
-        val ja = query.titleJa?.let { com.scarletia.feiyuefanlu.domain.FeedText.cleanSearchTitle(it) }
-        if (!ja.isNullOrBlank() && norm(ja) != norm(cn)) add("$ja PV")
-        return qs
+        if (qs.isEmpty()) {
+            query.aliases.firstOrNull { !com.scarletia.feiyuefanlu.domain.FeedText.isUrlLike(it) }?.let { alias ->
+                val core = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(alias)
+                if (com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(core)) add("$core PV")
+            }
+        }
+        return qs.take(3)
     }
 
-    /** 某个搜索词是否需要额外按播放量排序再搜一次。 */
-    fun ordersFor(index: Int, keyword: String): List<String?> =
-        if (index == 0 || keyword.contains("动画 PV")) listOf(null, "click") else listOf(null)
+    /** 每个搜索词只按综合排序搜一次，控制耗时。 */
+    fun ordersFor(index: Int, keyword: String): List<String?> = listOf(null)
 }
