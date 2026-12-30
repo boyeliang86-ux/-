@@ -3,48 +3,51 @@ package com.scarletia.feiyuefanlu
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.DynamicFeed
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.scarletia.feiyuefanlu.domain.ImportMode
 import com.scarletia.feiyuefanlu.domain.WatchStatus
-import com.scarletia.feiyuefanlu.ui.components.TrailerPlayerSheet
+import com.scarletia.feiyuefanlu.ui.components.FeiyueMeshBackground
+import com.scarletia.feiyuefanlu.ui.components.FloatingGlassNav
+import com.scarletia.feiyuefanlu.ui.inline.InlineTrailerUiState
 import com.scarletia.feiyuefanlu.ui.landscape.LocalLandscapeCoverResolver
+import com.scarletia.feiyuefanlu.ui.screens.ConfirmReplaceDialog
 import com.scarletia.feiyuefanlu.ui.screens.DetailScreen
-import com.scarletia.feiyuefanlu.ui.screens.FeedScreen
+import com.scarletia.feiyuefanlu.ui.screens.FilterSheet
+import com.scarletia.feiyuefanlu.ui.screens.ImportModeDialog
 import com.scarletia.feiyuefanlu.ui.screens.LibraryScreen
+import com.scarletia.feiyuefanlu.ui.screens.SearchOverlay
+import com.scarletia.feiyuefanlu.ui.screens.SeasonPickerSheet
 import com.scarletia.feiyuefanlu.ui.screens.SeasonScreen
 import com.scarletia.feiyuefanlu.ui.screens.SettingsScreen
 import com.scarletia.feiyuefanlu.ui.screens.StatsScreen
+import com.scarletia.feiyuefanlu.ui.screens.TrailerHubScreen
 import com.scarletia.feiyuefanlu.ui.theme.FeiyueTheme
-import com.scarletia.feiyuefanlu.ui.theme.LocalFeiyueColors
 import com.scarletia.feiyuefanlu.ui.viewmodel.MainViewModel
 import com.scarletia.feiyuefanlu.usagelog.UsageLogger
 import kotlinx.coroutines.launch
@@ -54,9 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         UsageLogger.logLifecycle("MainActivity", "create")
         enableEdgeToEdge()
-        setContent {
-            FeiyueRoot()
-        }
+        setContent { FeiyueRoot() }
     }
 
     override fun onStop() {
@@ -66,16 +67,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class MainTab(val label: String) {
-    SEASON("新番"),
-    LIBRARY("追番"),
-    FEED("动态"),
-    STATS("统计"),
-}
+private enum class MainTab { SEASON, FEED, LIBRARY, STATS }
 
 @Composable
 private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
+    val view = LocalView.current
     val app = context.applicationContext as FeiyueApp
     val scope = rememberCoroutineScope()
 
@@ -86,14 +83,32 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
     val filters by vm.filters.collectAsState()
     val watchRecords by vm.watchRecords.collectAsState()
     val feedState by vm.feedState.collectAsState()
+    val feedSection by vm.feedSection.collectAsState()
+    val feedFilter by vm.feedFilter.collectAsState()
+    val trailerFilter by vm.trailerFilter.collectAsState()
     val selectedAnime by vm.selectedAnime.collectAsState()
-    val activeTrailer by vm.activeTrailerItem.collectAsState()
-    val isResolvingTrailer by vm.isResolvingTrailer.collectAsState()
-    val nameSearchPvState by vm.nameSearchPvState.collectAsState()
+    val inlineState by vm.inlineTrailerState.collectAsState()
+    val seasonBundle by vm.seasonBundle.collectAsState()
+    val seasonLoading by vm.seasonLoading.collectAsState()
+    val episodes by vm.episodes.collectAsState()
+    val episodesLoading by vm.episodesLoading.collectAsState()
+    val staff by vm.staff.collectAsState()
+    val staffLoading by vm.staffLoading.collectAsState()
     val toastMsg by vm.toastMessage.collectAsState()
+    val searchResults by vm.searchResults.collectAsState()
+    val connectivity by vm.connectivity.collectAsState()
+    val testing by vm.testingConnectivity.collectAsState()
 
     var currentTab by remember { mutableStateOf(MainTab.SEASON) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSeasonPicker by remember { mutableStateOf(false) }
+    var showFilter by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var crossSeason by remember { mutableStateOf(false) }
+    var pendingImportRaw by remember { mutableStateOf<String?>(null) }
+    var confirmReplace by remember { mutableStateOf(false) }
+    var lastBackAt by remember { mutableLongStateOf(0L) }
 
     val page = when {
         showSettings -> "settings"
@@ -117,6 +132,10 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    fun haptic() {
+        if (settings.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -125,11 +144,8 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                 runCatching {
                     val json = vm.exportBackupJson()
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                }.onSuccess {
-                    vm.showToast("追番记录已导出。")
-                }.onFailure {
-                    vm.showToast("导出失败：${it.message}")
-                }
+                }.onSuccess { vm.showToast("追番记录已导出。") }
+                    .onFailure { vm.showToast("导出失败：${it.message}") }
             }
         }
     }
@@ -142,120 +158,222 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                 val raw = runCatching {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull()
-                if (!raw.isNullOrBlank()) {
-                    vm.importBackupJson(raw, ImportMode.MERGE)
-                }
+                if (!raw.isNullOrBlank()) pendingImportRaw = raw
             }
+        }
+    }
+
+    val playing = inlineState is InlineTrailerUiState.Playing || inlineState is InlineTrailerUiState.SwitchingFallback
+    val fullscreen = (inlineState as? InlineTrailerUiState.Playing)?.isFullscreen == true
+
+    BackHandler(enabled = fullscreen) { vm.setInlineFullscreen(false) }
+    BackHandler(enabled = !fullscreen && playing) { vm.closeInlinePlayer() }
+    BackHandler(enabled = !playing && selectedAnime != null) { vm.closeDetail() }
+    BackHandler(enabled = selectedAnime == null && showSettings) { showSettings = false }
+    BackHandler(enabled = selectedAnime == null && !showSettings && showSearch) { showSearch = false }
+    BackHandler(enabled = selectedAnime == null && !showSettings && !showSearch) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 1800) {
+            (context as? ComponentActivity)?.finish()
+        } else {
+            lastBackAt = now
+            vm.showToast("再滑一次退出绯月番录")
         }
     }
 
     CompositionLocalProvider(LocalLandscapeCoverResolver provides coverResolver) {
         FeiyueTheme(mode = settings.themeMode) {
-            val colors = LocalFeiyueColors.current
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.background),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                FeiyueMeshBackground()
                 when {
-                    showSettings -> {
-                        SettingsScreen(
-                            settings = settings,
-                            onBack = { showSettings = false },
-                            onThemeModeChange = vm::setThemeMode,
-                            onHapticsChange = vm::setHaptics,
-                            onIncludePlanChange = vm::setIncludePlanStats,
-                            onSaveNetwork = vm::setNetworkSettings,
-                            onExportBackup = { exportLauncher.launch("feiyuefanlu_backup.json") },
-                            onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                        )
-                    }
+                    showSettings -> SettingsScreen(
+                        settings = settings,
+                        connectivity = connectivity,
+                        testing = testing,
+                        onBack = { showSettings = false },
+                        onThemeModeChange = { haptic(); vm.setThemeMode(it) },
+                        onHapticsChange = vm::setHaptics,
+                        onIncludePlanChange = vm::setIncludePlanStats,
+                        onSaveNetwork = vm::setNetworkSettings,
+                        onTestConnectivity = vm::testConnectivity,
+                        onExportBackup = { exportLauncher.launch("feiyuefanlu-backup.json") },
+                        onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                    )
                     selectedAnime != null -> {
                         val item = selectedAnime!!
                         DetailScreen(
                             item = item,
                             record = recordMap[item.id],
+                            inlineState = inlineState,
+                            episodes = episodes,
+                            episodesLoading = episodesLoading,
+                            staff = staff,
+                            staffLoading = staffLoading,
                             onBack = vm::closeDetail,
-                            onPlayTrailer = { vm.openTrailer(item) },
-                            onSelectStatus = { status -> vm.setWatchStatus(item, status) },
+                            onPlayTrailer = vm::requestInlinePlay,
+                            onClosePlayer = vm::closeInlinePlayer,
+                            onToggleMute = {
+                                val muted = (inlineState as? InlineTrailerUiState.Playing)?.isMuted ?: false
+                                vm.setInlineMuted(!muted)
+                            },
+                            onPlayerFailure = vm::onInlinePlayerError,
+                            onFullscreenChanged = vm::setInlineFullscreen,
+                            onSelectStatus = { vm.setWatchStatus(item, it) },
+                            onProgress = vm::updateProgress,
+                            onScore = vm::setScore,
+                            onRewatch = vm::incrementRewatch,
+                            onSaveNote = vm::saveNote,
+                            onMarkEpisode = vm::markWatchedTo,
                         )
                     }
                     else -> {
-                        Scaffold(
-                            containerColor = colors.background,
-                            bottomBar = {
-                                NavigationBar(containerColor = colors.surfaceElevated) {
-                                    MainTab.entries.forEach { tab ->
-                                        val icon = when (tab) {
-                                            MainTab.SEASON -> Icons.Default.Explore
-                                            MainTab.LIBRARY -> Icons.Default.Bookmark
-                                            MainTab.FEED -> Icons.Default.DynamicFeed
-                                            MainTab.STATS -> Icons.Default.BarChart
-                                        }
-                                        NavigationBarItem(
-                                            selected = currentTab == tab,
-                                            onClick = { currentTab = tab },
-                                            icon = { Icon(icon, contentDescription = tab.label) },
-                                            label = { Text(tab.label) },
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                .statusBarsPadding(),
+                        ) {
+                            when (currentTab) {
+                                MainTab.SEASON -> SeasonScreen(
+                                    selectedSeason = selectedSeason,
+                                    items = filteredItems,
+                                    filters = filters,
+                                    watchRecords = recordMap,
+                                    cacheHint = if (seasonBundle?.stale == true) "显示的是缓存数据" else null,
+                                    loading = seasonLoading,
+                                    onSeasonClick = { showSeasonPicker = true },
+                                    onSearch = { showSearch = true },
+                                    onFilter = { showFilter = true },
+                                    onAllDays = { vm.updateFilters(filters.copy(weekday = null, todayOnly = false, movieOva = false)) },
+                                    onToday = { vm.updateFilters(filters.copy(todayOnly = true, movieOva = false, weekday = null)) },
+                                    onWeekday = { day ->
+                                        vm.updateFilters(filters.copy(weekday = day, todayOnly = false, movieOva = false))
+                                    },
+                                    onMovieOva = { vm.updateFilters(filters.copy(movieOva = true, todayOnly = false, weekday = null)) },
+                                    onOpenDetail = vm::openDetail,
+                                    onPlayTrailer = { vm.openDetail(it, autoPlay = true) },
+                                    onQuickWatch = { haptic(); vm.setWatchStatus(it, WatchStatus.PLAN) },
+                                )
+                                MainTab.LIBRARY -> LibraryScreen(
+                                    records = watchRecords,
+                                    onIncrement = vm::incrementEpisode,
+                                    onDelete = vm::deleteWatchRecord,
+                                    onOpen = { rec ->
+                                        val anime = vm.findAnime(rec.animeId) ?: com.scarletia.feiyuefanlu.domain.AnimeItem(
+                                            id = rec.animeId,
+                                            titleCn = rec.title,
+                                            titleJa = rec.titleOriginal,
+                                            coverUrl = rec.coverUrl,
+                                            episodes = rec.totalEpisodes,
+                                            airWeekday = rec.airingWeekday,
+                                            seasonYear = rec.seasonYear ?: selectedSeason.year,
+                                            season = rec.season ?: selectedSeason.season,
                                         )
-                                    }
-                                }
-                            },
-                        ) { innerPadding ->
-                            Box(modifier = Modifier.padding(innerPadding)) {
-                                when (currentTab) {
-                                    MainTab.SEASON -> SeasonScreen(
-                                        seasons = vm.availableSeasons,
-                                        selectedSeason = selectedSeason,
-                                        items = filteredItems,
-                                        filters = filters,
-                                        watchRecords = recordMap,
-                                        onSelectSeason = { vm.loadSeason(it) },
-                                        onQueryChange = vm::updateQuery,
-                                        onWeekdayToggle = vm::updateWeekday,
-                                        onSortChange = vm::updateSort,
-                                        onOpenDetail = vm::openDetail,
-                                        onPlayTrailer = vm::openTrailer,
-                                        onQuickWatch = { vm.setWatchStatus(it, WatchStatus.WATCHING) },
-                                        onOpenSettings = { showSettings = true },
-                                    )
-                                    MainTab.LIBRARY -> LibraryScreen(
-                                        records = watchRecords,
-                                        onIncrement = vm::incrementEpisode,
-                                        onDelete = vm::deleteWatchRecord,
-                                    )
-                                    MainTab.FEED -> FeedScreen(
-                                        seasonItems = filteredItems,
-                                        watchRecords = watchRecords,
-                                        feedState = feedState,
-                                        onPlayTrailer = vm::openTrailer,
-                                        onOpenDetail = vm::openDetail,
-                                    )
-                                    MainTab.STATS -> StatsScreen(
-                                        records = watchRecords,
-                                        settings = settings,
-                                        onExportBackup = { exportLauncher.launch("feiyuefanlu_backup.json") },
-                                        onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                                    )
-                                }
+                                        vm.openDetail(anime)
+                                    },
+                                    onOpenSettings = { showSettings = true },
+                                )
+                                MainTab.FEED -> TrailerHubScreen(
+                                    seasonLabel = selectedSeason.label,
+                                    section = feedSection,
+                                    feedFilter = feedFilter,
+                                    trailerFilter = trailerFilter,
+                                    feedState = feedState,
+                                    seasonItems = seasonBundle?.items.orEmpty(),
+                                    watchRecords = watchRecords,
+                                    onSection = vm::setFeedSection,
+                                    onFeedFilter = vm::setFeedFilter,
+                                    onTrailerFilter = vm::setTrailerFilter,
+                                    onRefresh = { vm.refreshFeed(true) },
+                                    onMarkSeen = vm::markFeedSeen,
+                                    onOpenFeed = vm::openFeedItem,
+                                    onOpenDetail = vm::openDetail,
+                                    onPlayTrailer = { vm.openDetail(it, autoPlay = true) },
+                                )
+                                MainTab.STATS -> StatsScreen(
+                                    records = watchRecords,
+                                    settings = settings,
+                                    seasonRef = selectedSeason,
+                                    onExportBackup = { exportLauncher.launch("feiyuefanlu-backup.json") },
+                                    onImportBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                                    onOpenSettings = { showSettings = true },
+                                    onGoSeason = { currentTab = MainTab.SEASON },
+                                    onCalendarPlus = { vm.incrementEpisode(it, 1) },
+                                )
                             }
+                        }
+                        if (!showSearch) {
+                            FloatingGlassNav(
+                                selectedIndex = currentTab.ordinal,
+                                unread = feedState.unread,
+                                enabled = selectedAnime == null,
+                                onSelect = {
+                                    haptic()
+                                    currentTab = MainTab.entries[it]
+                                    if (currentTab == MainTab.FEED) vm.markFeedSeen()
+                                },
+                            )
                         }
                     }
                 }
 
-                activeTrailer?.let { item ->
-                    TrailerPlayerSheet(
-                        item = item,
-                        isResolvingBilibili = isResolvingTrailer,
-                        nameSearchPvState = nameSearchPvState,
-                        onSearchBilibiliPvByName = { force -> vm.searchBilibiliPvByName(item, force) },
-                        onSelectNameSearchCandidate = vm::selectNameSearchPvCandidate,
-                        onDismiss = vm::closeTrailer,
-                        onPrev = { vm.stepTrailer(-1) },
-                        onNext = { vm.stepTrailer(1) },
-                        onWant = { vm.setWatchStatus(item, WatchStatus.PLAN) },
-                        onWatching = { vm.setWatchStatus(item, WatchStatus.WATCHING) },
+                if (showSeasonPicker) {
+                    SeasonPickerSheet(vm.availableSeasons, selectedSeason, onSelect = { vm.loadSeason(it) }) {
+                        showSeasonPicker = false
+                    }
+                }
+                if (showFilter) {
+                    FilterSheet(filters, onChange = vm::updateFilters, onReset = vm::resetFilters) { showFilter = false }
+                }
+                if (showSearch) {
+                    SearchOverlay(
+                        query = searchQuery,
+                        history = settings.searchHistory,
+                        results = if (searchQuery.isBlank()) emptyList() else searchResults.ifEmpty {
+                            filteredItems.filter { it.displayTitle.contains(searchQuery, true) }
+                        },
+                        crossSeason = crossSeason,
+                        onQuery = {
+                            searchQuery = it
+                            if (!crossSeason) vm.searchCurrentSeason(it)
+                        },
+                        onSubmit = {
+                            vm.rememberSearch(searchQuery)
+                            if (crossSeason) vm.searchCrossSeason(searchQuery) else vm.searchCurrentSeason(searchQuery)
+                        },
+                        onToggleCross = { crossSeason = it },
+                        onHistory = {
+                            searchQuery = it
+                            if (crossSeason) vm.searchCrossSeason(it) else vm.searchCurrentSeason(it)
+                        },
+                        onClearHistory = vm::clearSearchHistory,
+                        onOpen = {
+                            showSearch = false
+                            vm.openDetail(it)
+                        },
+                        onClose = { showSearch = false },
                     )
+                }
+                pendingImportRaw?.let { raw ->
+                    if (!confirmReplace) {
+                        ImportModeDialog(
+                            onMerge = {
+                                vm.importBackupJson(raw, ImportMode.MERGE)
+                                pendingImportRaw = null
+                            },
+                            onReplace = { confirmReplace = true },
+                            onDismiss = { pendingImportRaw = null },
+                        )
+                    } else {
+                        ConfirmReplaceDialog(
+                            onConfirm = {
+                                vm.importBackupJson(raw, ImportMode.REPLACE)
+                                pendingImportRaw = null
+                                confirmReplace = false
+                            },
+                            onDismiss = { confirmReplace = false },
+                        )
+                    }
                 }
             }
         }

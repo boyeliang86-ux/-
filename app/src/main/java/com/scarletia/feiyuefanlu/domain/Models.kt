@@ -145,6 +145,9 @@ data class AnimeItem(
     val season: Season = Season.WINTER,
 ) {
     val displayTitle: String get() = titleCn.ifBlank { titleJa.ifBlank { id } }
+    val posterUrl: String get() = coverLargeUrl?.takeIf { it.isNotBlank() } ?: coverUrl
+    val isMovieOrOva: Boolean
+        get() = platform in setOf("剧场版", "OVA", "OAD", "Movie")
 }
 
 @Serializable
@@ -158,12 +161,34 @@ data class SeasonBundle(
 )
 
 @Serializable
-enum class WatchStatus(val zh: String) {
-    PLAN("想看"),
-    WATCHING("在追"),
-    COMPLETED("看过"),
-    ON_HOLD("搁置"),
-    DROPPED("抛弃"),
+enum class WatchStatus(val storage: String, val zh: String) {
+    PLAN("plan_to_watch", "想看"),
+    WATCHING("watching", "在追"),
+    COMPLETED("completed", "看完"),
+    ON_HOLD("on_hold", "搁置"),
+    DROPPED("dropped", "弃番");
+
+    companion object {
+        val allowedStorage: Set<String> = entries.map { it.storage }.toSet()
+
+        fun fromStorage(value: String?): WatchStatus {
+            if (value.isNullOrBlank()) return PLAN
+            entries.firstOrNull { it.storage.equals(value, ignoreCase = true) }?.let { return it }
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) }?.let { return it }
+            return when (value) {
+                "看过" -> COMPLETED
+                "抛弃" -> DROPPED
+                else -> PLAN
+            }
+        }
+
+        fun isKnown(value: String?): Boolean {
+            if (value.isNullOrBlank()) return false
+            return entries.any {
+                it.storage.equals(value, ignoreCase = true) || it.name.equals(value, ignoreCase = true)
+            }
+        }
+    }
 }
 
 @Serializable
@@ -193,29 +218,46 @@ data class WatchRecord(
 @Serializable
 enum class ThemeMode(val zh: String) {
     SYSTEM("跟随系统"),
-    LIGHT("浅色"),
-    DARK("深色"),
-    OLED("纯黑 OLED"),
+    LIGHT("浅色冰晶"),
+    DARK("深色液态玻璃"),
+    OLED("OLED 纯黑"),
 }
 
 @Serializable
-enum class DataSourceMode(val zh: String) {
-    AUTO("自动"),
-    DIRECT("直连"),
-    CACHE_ONLY("仅离线缓存"),
+enum class DataSourceMode(val storage: String, val zh: String) {
+    AUTO("auto", "自动（Bangumi 直连，失败走 B 站）"),
+    BILIBILI("bilibili", "国内直连（B 站）"),
+    BANGUMI("bangumi", "Bangumi 直连");
+
+    companion object {
+        fun fromStorage(value: String?): DataSourceMode {
+            if (value.isNullOrBlank()) return AUTO
+            entries.firstOrNull { it.storage.equals(value, ignoreCase = true) }?.let { return it }
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) }?.let { return it }
+            return when (value.uppercase()) {
+                "DIRECT" -> BILIBILI
+                "CACHE_ONLY" -> AUTO
+                else -> AUTO
+            }
+        }
+    }
 }
 
 @Serializable
-enum class FeedSource(val label: String) {
-    BILIBILI("B站"),
-    YOUTUBE("YouTube"),
+enum class FeedSource(val zh: String) {
     X("X"),
+    BILIBILI("B站"),
+    YOUTUBE("YouTube");
+
+    val label: String get() = zh
 }
 
 @Serializable
-enum class FeedKind(val label: String) {
+enum class FeedKind(val zh: String) {
     TRAILER("预告"),
-    NEWS("情报"),
+    NEWS("情报");
+
+    val label: String get() = zh
 }
 
 @Serializable
@@ -224,37 +266,44 @@ data class FeedItem(
     val source: FeedSource,
     val kind: FeedKind = FeedKind.NEWS,
     val title: String,
-    val summary: String = "",
-    val url: String,
     val coverUrl: String = "",
     val publishedAt: Long = 0L,
+    val url: String,
     val author: String = "",
-    val youtubeId: String? = null,
-    val bilibiliBvid: String? = null,
     val relatedAnimeId: String? = null,
     val relatedTitle: String? = null,
     val relatedCoverUrl: String? = null,
+    val youtubeId: String? = null,
+    val bilibiliBvid: String? = null,
+    val summary: String = "",
 )
 
 @Serializable
 data class FeedSourceStatus(
     val source: FeedSource,
     val ok: Boolean,
-    val skipped: Boolean = false,
+    val viaRelay: Boolean = false,
     val message: String = "",
+    val count: Int = 0,
+    val skipped: Boolean = false,
 )
 
+@Serializable
 data class FeedSnapshot(
     val items: List<FeedItem> = emptyList(),
-    val statuses: List<FeedSourceStatus> = emptyList(),
+    val sources: List<FeedSourceStatus> = emptyList(),
     val fetchedAt: Long = 0L,
-)
-
-sealed interface FeedLoadState {
-    data object Loading : FeedLoadState
-    data class Ready(val snapshot: FeedSnapshot) : FeedLoadState
-    data class Error(val message: String) : FeedLoadState
+) {
+    val statuses: List<FeedSourceStatus> get() = sources
 }
+
+data class FeedLoadState(
+    val snapshot: FeedSnapshot = FeedSnapshot(),
+    val loading: Boolean = false,
+    val refreshing: Boolean = false,
+    val error: String? = null,
+    val unread: Int = 0,
+)
 
 @Serializable
 data class EpisodeInfo(
@@ -264,6 +313,7 @@ data class EpisodeInfo(
     val nameCn: String = "",
     val airdate: String = "",
     val duration: String = "",
+    val desc: String = "",
 )
 
 @Serializable
@@ -290,4 +340,7 @@ data class StaffBundle(
     val animeId: String,
     val fetchedAt: Long,
     val groups: List<StaffGroup> = emptyList(),
-)
+) {
+    val primaryGroups: List<StaffGroup>
+        get() = groups.filter { StaffCatalog.isPrimary(it.label) }
+}

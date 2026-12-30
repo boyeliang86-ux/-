@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import com.scarletia.feiyuefanlu.data.local.AppDatabase
 import com.scarletia.feiyuefanlu.data.local.DetailCache
 import com.scarletia.feiyuefanlu.data.remote.ApiClients
+import com.scarletia.feiyuefanlu.data.remote.FeedRemoteClient
 import com.scarletia.feiyuefanlu.data.repository.FeedRepository
 import com.scarletia.feiyuefanlu.data.repository.SeasonRepository
 import com.scarletia.feiyuefanlu.data.repository.WatchRepository
@@ -70,10 +71,10 @@ class FeiyueApp : Application(), ImageLoaderFactory {
         database = AppDatabase.create(this)
         settingsStore = SettingsStore(this)
         apiClients = ApiClients { currentNetworkSettings }
-        seasonRepository = SeasonRepository(this, database.seasonCacheDao(), apiClients)
-        watchRepository = WatchRepository(database.watchRecordDao())
-        feedRepository = FeedRepository(apiClients)
         detailCache = DetailCache(this)
+        seasonRepository = SeasonRepository(this, database.seasonCacheDao(), apiClients, detailCache)
+        watchRepository = WatchRepository(database.watchRecordDao())
+        feedRepository = FeedRepository(this, FeedRemoteClient(apiClients.okHttp), apiClients.json)
 
         val coverCache = DiskLandscapeCoverCache(File(cacheDir, "landscape_cover_cache"))
         val providers = listOf(
@@ -102,6 +103,10 @@ class FeiyueApp : Application(), ImageLoaderFactory {
             settingsStore.settingsFlow.collect { s ->
                 currentNetworkSettings = s.network
             }
+        }
+
+        appScope.launch {
+            feedRepository.loadCache()
         }
     }
 

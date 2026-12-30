@@ -3,12 +3,17 @@ package com.scarletia.feiyuefanlu.data.remote
 import android.os.SystemClock
 import com.scarletia.feiyuefanlu.data.settings.NetworkSettings
 import com.scarletia.feiyuefanlu.domain.AnimeItem
-import com.scarletia.feiyuefanlu.domain.FeedItem
-import com.scarletia.feiyuefanlu.domain.FeedKind
-import com.scarletia.feiyuefanlu.domain.FeedSource
-import com.scarletia.feiyuefanlu.domain.FeedSourceStatus
+import com.scarletia.feiyuefanlu.domain.DataSourceMode
+import com.scarletia.feiyuefanlu.domain.EpisodeInfo
+import com.scarletia.feiyuefanlu.domain.SeasonCalendar
+import com.scarletia.feiyuefanlu.domain.SeasonRef
+import com.scarletia.feiyuefanlu.domain.StaffBundle
+import com.scarletia.feiyuefanlu.domain.StaffCatalog
+import com.scarletia.feiyuefanlu.domain.StaffCredit
+import com.scarletia.feiyuefanlu.domain.StaffGroup
 import com.scarletia.feiyuefanlu.domain.TitleNormalizer
 import com.scarletia.feiyuefanlu.domain.TrailerFactory
+import com.scarletia.feiyuefanlu.domain.WeekdayParser
 import com.scarletia.feiyuefanlu.usagelog.UsageLoadStatus
 import com.scarletia.feiyuefanlu.usagelog.UsageLogger
 import kotlinx.coroutines.Dispatchers
@@ -17,13 +22,20 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -64,13 +76,24 @@ class ApiClients(
         coerceInputValues = true
     }
 
+    private val bootstrapClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
     val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
+        .dns(AliDns(bootstrapClient) { networkProvider().dohEnabled })
         .addInterceptor(UsageLogNetworkInterceptor())
         .build()
+
+    private fun bangumiBase(): String {
+        val custom = networkProvider().customApiBase.trim().trimEnd('/')
+        return custom.ifBlank { "https://api.bgm.tv" }
+    }
 
     fun rewriteCoverUrl(url: String): String {
         val custom = networkProvider().customCoverBase.trim().trimEnd('/')
@@ -227,31 +250,219 @@ class ApiClients(
         return null
     }
 
-    suspend fun fetchSeasonFeed(items: List<AnimeItem>): Pair<List<FeedItem>, List<FeedSourceStatus>> =
-        withContext(Dispatchers.IO) {
-            val trailerItems = items.filter { it.trailer.hasAnyPlayable }.take(30).map { anime ->
-                FeedItem(
-                    id = "trailer_${anime.id}",
-                    source = if (anime.trailer.hasBilibiliVideo) FeedSource.BILIBILI else FeedSource.YOUTUBE,
-                    kind = FeedKind.TRAILER,
-                    title = "${anime.displayTitle} 官方预告",
-                    summary = anime.summary.take(90),
-                    url = anime.trailer.bilibiliWebUrl ?: anime.trailer.watchUrl.orEmpty(),
-                    coverUrl = anime.trailer.thumbnailUrl ?: anime.coverUrl,
-                    publishedAt = System.currentTimeMillis(),
-                    author = anime.studios.firstOrNull() ?: "官方",
-                    youtubeId = anime.trailer.youtubeId,
-                    bilibiliBvid = anime.trailer.bilibiliBvid,
-                    relatedAnimeId = anime.id,
-                    relatedTitle = anime.displayTitle,
-                    relatedCoverUrl = anime.coverUrl,
+    suspend fun fetchSeasonItems(ref: SeasonRef): List<AnimeItem> = withContext(Dispatchers.IO) {
+        val mode = networkProvider().dataSourceMode
+        val bangumi = if (mode != DataSourceMode.BILIBILI) fetchBangumiSeason(ref) else emptyList()
+        if (bangumi.isNotEmpty()) return@withContext bangumi
+        if (mode == DataSourceMode.BANGUMI && !networkProvider().autoFailover) return@withContext emptyList()
+        fetchBilibiliSeason(ref)
+    }
+
+    suspend fun searchSubjects(keyword: String): List<AnimeItem> = withContext(Dispatchers.IO) {
+        val escaped = keyword.replace("\\", "\\\\").replace("\"", "\\\"")
+        val body = postJson(
+            "${bangumiBase()}/v0/search/subjects?limit=20&offset=0",
+            """{"keyword":"$escaped","sort":"match","filter":{"type":[2]}}""",
+        ) ?: return@withContext emptyList()
+        parseBangumiPage(body, SeasonRef(2026, com.scarletia.feiyuefanlu.domain.Season.FALL)).second
+    }
+
+    suspend fun fetchEpisodes(animeId: String, bangumiId: Int): List<EpisodeInfo> = withContext(Dispatchers.IO) {
+        if (bangumiId <= 0) return@withContext emptyList()
+        val collected = mutableListOf<EpisodeInfo>()
+        var offset = 0
+        var total = Int.MAX_VALUE
+        while (offset < total && offset < 400) {
+            val raw = getText("${bangumiBase()}/v0/episodes?subject_id=$bangumiId&type=0&limit=100&offset=$offset")
+                ?: break
+            val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: break
+            val data = root["data"] as? JsonArray ?: break
+            val page = data.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                EpisodeInfo(
+                    id = id,
+                    sort = obj["sort"]?.jsonPrimitive?.doubleOrNull
+                        ?: obj["ep"]?.jsonPrimitive?.doubleOrNull
+                        ?: 0.0,
+                    name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    nameCn = obj["name_cn"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    airdate = obj["airdate"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    duration = obj["duration"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    desc = obj["desc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 )
-            }
-            val statuses = listOf(
-                FeedSourceStatus(FeedSource.BILIBILI, ok = true, message = "本地直连就绪"),
-                FeedSourceStatus(FeedSource.YOUTUBE, ok = trailerItems.any { it.source == FeedSource.YOUTUBE }, message = "已加载本季预告索引"),
-                FeedSourceStatus(FeedSource.X, ok = false, skipped = true, message = "需开启 VPN 直连"),
-            )
-            trailerItems to statuses
+            }.sortedBy { it.sort }
+            total = root["total"]?.jsonPrimitive?.intOrNull ?: page.size
+            collected += page
+            offset += 100
+            if (page.isEmpty()) break
         }
+        collected.distinctBy { it.id }
+    }
+
+    suspend fun fetchStaff(animeId: String, bangumiId: Int): StaffBundle = withContext(Dispatchers.IO) {
+        if (bangumiId <= 0) {
+            return@withContext StaffBundle(animeId, System.currentTimeMillis(), emptyList())
+        }
+        val raw = getText("${bangumiBase()}/v0/subjects/$bangumiId/persons")
+        val credits = mutableListOf<StaffCredit>()
+        if (!raw.isNullOrBlank()) {
+            val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull()
+            arr?.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val relation = obj["relation"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                credits += StaffCredit(name, relation)
+            }
+        }
+        val groups = credits.groupBy { StaffCatalog.normalizeRelation(it.role) }
+            .map { (label, list) -> StaffGroup(label, list) }
+            .sortedBy { group ->
+                val idx = StaffCatalog.primaryRelations.indexOfFirst { group.label.contains(it) }
+                if (idx >= 0) idx else 100
+            }
+        StaffBundle(animeId, System.currentTimeMillis(), groups)
+    }
+
+    suspend fun testConnectivity(): String = withContext(Dispatchers.IO) {
+        val start = android.os.SystemClock.elapsedRealtime()
+        val bangumi = postJson(
+            "${bangumiBase()}/v0/search/subjects?limit=1&offset=0",
+            """{"keyword":"","sort":"heat","filter":{"type":[2]}}""",
+        )
+        val yt = getText("https://www.youtube.com/generate_204")
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        val bangumiOk = !bangumi.isNullOrBlank()
+        val ytOk = yt != null
+        buildString {
+            append(if (bangumiOk) "Bangumi 可用" else "Bangumi 失败")
+            append(" · ")
+            append(if (ytOk) "YouTube 可用" else "YouTube 失败")
+            append(" · ${elapsed}ms")
+        }
+    }
+
+    private fun fetchBangumiSeason(ref: SeasonRef): List<AnimeItem> {
+        val (start, end) = SeasonCalendar.dateRange(ref)
+        val collected = mutableListOf<AnimeItem>()
+        var offset = 0
+        var total = Int.MAX_VALUE
+        while (offset < total) {
+            val body = postJson(
+                "${bangumiBase()}/v0/search/subjects?limit=20&offset=$offset",
+                """{"keyword":"","sort":"heat","filter":{"type":[2],"air_date":[">=$start","<$end"]}}""",
+            ) ?: break
+            val (pageTotal, items) = parseBangumiPage(body, ref)
+            total = pageTotal
+            collected += items
+            offset += 20
+            if (items.isEmpty()) break
+            Thread.sleep(250)
+        }
+        return collected.distinctBy { it.id }
+    }
+
+    private fun fetchBilibiliSeason(ref: SeasonRef): List<AnimeItem> {
+        val month = ref.season.monthRange.first
+        val raw = getText(
+            "https://api.bilibili.com/pgc/season/index/result?season_type=1&page=1&pagesize=50&season_version=-1&is_finish=-1&copyright=-1&season_status=-1&season_month=$month&year=${ref.year}&order=3&style_id=-1&sort=0",
+            referer = "https://www.bilibili.com",
+        ) ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val list = root["data"]?.jsonObject?.get("list") as? JsonArray ?: return emptyList()
+        return list.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val sid = obj["season_id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val cover = obj["cover"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            AnimeItem(
+                id = "bili:$sid",
+                titleCn = title,
+                titleJa = title,
+                coverUrl = cover,
+                platform = "TV",
+                summary = obj["subtitle"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                seasonYear = ref.year,
+                season = ref.season,
+                trailer = TrailerFactory.create(null, com.scarletia.feiyuefanlu.domain.TrailerSource.NONE, title),
+            )
+        }
+    }
+
+    private fun parseBangumiPage(raw: String, ref: SeasonRef): Pair<Int, List<AnimeItem>> {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return 0 to emptyList()
+        val total = root["total"]?.jsonPrimitive?.intOrNull ?: 0
+        val data = root["data"] as? JsonArray ?: return total to emptyList()
+        val items = data.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val nameCn = obj["name_cn"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val images = obj["images"] as? JsonObject
+            val cover = images?.get("large")?.jsonPrimitive?.contentOrNull
+                ?: images?.get("common")?.jsonPrimitive?.contentOrNull
+                ?: ""
+            val rating = obj["rating"] as? JsonObject
+            val date = obj["date"]?.jsonPrimitive?.contentOrNull
+            val tags = (obj["tags"] as? JsonArray)?.mapNotNull {
+                (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
+            }.orEmpty()
+            AnimeItem(
+                id = "bgm:$id",
+                bangumiId = id,
+                titleCn = nameCn.ifBlank { name },
+                titleJa = name,
+                coverUrl = cover,
+                coverLargeUrl = images?.get("large")?.jsonPrimitive?.contentOrNull,
+                platform = obj["platform"]?.jsonPrimitive?.contentOrNull ?: "TV",
+                episodes = obj["eps"]?.jsonPrimitive?.intOrNull ?: obj["total_episodes"]?.jsonPrimitive?.intOrNull,
+                premiereDate = date,
+                airWeekday = WeekdayParser.fromDate(date),
+                tags = tags,
+                summary = obj["summary"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                score = rating?.get("score")?.jsonPrimitive?.doubleOrNull,
+                heat = rating?.get("total")?.jsonPrimitive?.intOrNull ?: 0,
+                seasonYear = ref.year,
+                season = ref.season,
+                trailer = TrailerFactory.create(null, com.scarletia.feiyuefanlu.domain.TrailerSource.NONE, nameCn.ifBlank { name }, name),
+            )
+        }
+        return total to items
+    }
+
+    private fun postJson(url: String, body: String): String? {
+        val req = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            )
+            .header("Accept", "application/json")
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        return runCatching {
+            okHttp.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        }.getOrNull()
+    }
+}
+
+private class AliDns(
+    private val bootstrap: OkHttpClient,
+    private val enabled: () -> Boolean,
+) : Dns {
+    private val doh by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrap)
+            .url("https://dns.alidns.com/dns-query".toHttpUrl())
+            .includeIPv6(false)
+            .build()
+    }
+
+    override fun lookup(hostname: String) = try {
+        if (enabled()) doh.lookup(hostname) else Dns.SYSTEM.lookup(hostname)
+    } catch (_: Exception) {
+        Dns.SYSTEM.lookup(hostname)
+    }
 }

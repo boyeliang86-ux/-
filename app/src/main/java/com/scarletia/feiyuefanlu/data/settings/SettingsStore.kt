@@ -30,6 +30,7 @@ data class AppSettings(
     val lastSeasonYear: Int = 2027,
     val lastSeason: Season = Season.WINTER,
     val network: NetworkSettings = NetworkSettings(),
+    val searchHistory: List<String> = emptyList(),
 )
 
 class SettingsStore(private val context: Context) {
@@ -44,6 +45,7 @@ class SettingsStore(private val context: Context) {
     private val keyCustomCoverBase = stringPreferencesKey("custom_cover_base")
     private val keyDataSourceMode = stringPreferencesKey("data_source_mode")
     private val keyDohEnabled = booleanPreferencesKey("doh_enabled")
+    private val keySearchHistory = stringPreferencesKey("search_history")
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
@@ -57,9 +59,14 @@ class SettingsStore(private val context: Context) {
                 autoFailover = prefs[keyAutoFailover] ?: true,
                 customApiBase = prefs[keyCustomApiBase] ?: "",
                 customCoverBase = prefs[keyCustomCoverBase] ?: "",
-                dataSourceMode = prefs[keyDataSourceMode]?.let { runCatching { DataSourceMode.valueOf(it) }.getOrNull() } ?: DataSourceMode.AUTO,
+                dataSourceMode = DataSourceMode.fromStorage(prefs[keyDataSourceMode]),
                 dohEnabled = prefs[keyDohEnabled] ?: true,
             ),
+            searchHistory = prefs[keySearchHistory]
+                ?.split('\u0001')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty(),
         )
     }
 
@@ -91,8 +98,26 @@ class SettingsStore(private val context: Context) {
             it[keyAutoFailover] = network.autoFailover
             it[keyCustomApiBase] = network.customApiBase.trim()
             it[keyCustomCoverBase] = network.customCoverBase.trim()
-            it[keyDataSourceMode] = network.dataSourceMode.name
+            it[keyDataSourceMode] = network.dataSourceMode.storage
             it[keyDohEnabled] = network.dohEnabled
         }
+    }
+
+    suspend fun addSearchHistory(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[keySearchHistory]
+                ?.split('\u0001')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            val next = (listOf(q) + current.filter { it != q }).take(6)
+            prefs[keySearchHistory] = next.joinToString("\u0001")
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        context.dataStore.edit { it.remove(keySearchHistory) }
     }
 }
