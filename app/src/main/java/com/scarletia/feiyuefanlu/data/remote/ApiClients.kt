@@ -13,6 +13,8 @@ import com.scarletia.feiyuefanlu.domain.StaffCredit
 import com.scarletia.feiyuefanlu.domain.StaffGroup
 import com.scarletia.feiyuefanlu.domain.TitleNormalizer
 import com.scarletia.feiyuefanlu.domain.TrailerFactory
+import com.scarletia.feiyuefanlu.bilibilipv.AnimePvQuery
+import com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvMatcher
 import com.scarletia.feiyuefanlu.domain.WeekdayParser
 import com.scarletia.feiyuefanlu.usagelog.UsageLoadStatus
 import com.scarletia.feiyuefanlu.usagelog.UsageLogger
@@ -132,7 +134,7 @@ class ApiClients(
             referer = "https://www.bilibili.com",
         )
         if (!timelineBody.isNullOrBlank()) {
-            val seasonId = findMatchingPgcSeasonId(timelineBody, normKeys)
+            val seasonId = findMatchingPgcSeasonId(timelineBody, normKeys, AnimePvQuery(item.titleCn, item.titleJa, item.aliases))
             if (seasonId != null) {
                 val seasonBody = getText(
                     "https://api.bilibili.com/pgc/view/web/season?season_id=$seasonId",
@@ -156,7 +158,7 @@ class ApiClients(
         item
     }
 
-    private fun findMatchingPgcSeasonId(raw: String, normKeys: List<String>): Int? {
+    private fun findMatchingPgcSeasonId(raw: String, normKeys: List<String>, query: AnimePvQuery): Int? {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         if (root["code"]?.jsonPrimitive?.intOrNull != 0) return null
         val results = root["result"] as? JsonArray ?: return null
@@ -167,7 +169,8 @@ class ApiClients(
                 val title = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val sid = obj["season_id"]?.jsonPrimitive?.intOrNull ?: continue
                 val normTitle = TitleNormalizer.similarityKey(title)
-                if (normTitle.isNotBlank() && normKeys.any { normTitle.contains(it) || it.contains(normTitle) }) {
+                if (normTitle.isNotBlank() && normKeys.any { normTitle.contains(it) || it.contains(normTitle) } &&
+                    BilibiliPvMatcher.matchesInstallment(query, title)) {
                     return sid
                 }
             }
