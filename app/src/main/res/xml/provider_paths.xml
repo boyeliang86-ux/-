@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅共享临时导出文件，不直接暴露原始日志目录。 -->
+    <cache-path
+        name="usage_log_exports"
+        path="usage_log_exports/" />
+</paths>

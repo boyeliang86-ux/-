@@ -1,0 +1,2 @@
+-keep class com.scarletia.feiyuefanlu.domain.** { *; }
+-keep class com.scarletia.feiyuefanlu.data.local.** { *; }
