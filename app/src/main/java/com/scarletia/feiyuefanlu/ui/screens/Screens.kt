@@ -43,6 +43,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import kotlinx.coroutines.flow.collect
+import com.scarletia.feiyuefanlu.usagelog.UsageLogCategory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -136,6 +143,7 @@ fun SeasonScreen(
         else -> 4
     }
     val gridState = androidx.compose.runtime.key(selectedSeason) { rememberLazyGridState() }
+    TrackSeasonScroll(gridState)
     Column(modifier = Modifier.fillMaxSize()) {
         HomeTopBar(
             seasonLabel = selectedSeason.label,
@@ -997,4 +1005,38 @@ fun ConfirmReplaceDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onConfirm) { Text("覆盖导入") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+// Frame-clock gaps, not GPU timings. Emit one summary per gesture including its fling.
+@Composable
+private fun TrackSeasonScroll(grid: LazyGridState) {
+    val view = LocalView.current
+    LaunchedEffect(grid, view) {
+        snapshotFlow { grid.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) return@collect
+            val hz = view.display?.refreshRate?.takeIf { it > 0f } ?: 60f
+            val thresholdNs = (1_500_000_000.0 / hz).toLong()
+            var previous = withFrameNanos { it }
+            var worstNs = 0L
+            var intervals = 0
+            var slow = 0
+            var longGaps = 0
+            while (grid.isScrollInProgress) {
+                val now = withFrameNanos { it }
+                val delta = now - previous
+                previous = now
+                intervals++
+                if (delta > thresholdNs) slow++
+                if (delta >= 32_000_000L) longGaps++
+                worstNs = maxOf(worstNs, delta)
+            }
+            if (intervals >= 2) {
+                UsageLogger.log(UsageLogCategory.APP, "season_scroll", mapOf(
+                    "displayHz" to hz, "intervals" to intervals,
+                    "over1_5Periods" to slow, "gaps32ms" to longGaps,
+                    "maxGapMs" to worstNs / 1_000_000.0,
+                ))
+            }
+        }
+    }
 }
