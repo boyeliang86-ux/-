@@ -7,7 +7,10 @@ import com.scarletia.feiyuefanlu.bilibilipv.BilibiliWebCookies
 import com.scarletia.feiyuefanlu.bilibilipv.TrailerRequest
 import com.scarletia.feiyuefanlu.domain.AnimeItem
 import com.scarletia.feiyuefanlu.domain.FeedText
+import com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvSearchResult
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,28 +22,38 @@ class InlineTrailerResolver(
     private val config: InlineTrailerConfig = InlineTrailerConfig(),
     private val searchOverride: (suspend (AnimePvQuery) -> com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvSearchResult?)? = null,
 ) {
-    private data class CacheEntry(val queue: List<InlinePlayable>, val at: Long, val failed: Boolean)
-
-    private val cache = mutableMapOf<String, CacheEntry>()
-    private val locks = mutableMapOf<String, Mutex>()
+    private data class Resolved(val queue: List<InlinePlayable>, val search: BilibiliPvSearchResult?)
+    private data class CacheEntry(val result: Resolved, val at: Long)
+    private val cache = object : LinkedHashMap<String, CacheEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean =
+            size > 64
+    }
+    private val locks = Array(64) { Mutex() }
 
     @Volatile
     var lastSearchResult: com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvSearchResult? = null
         private set
 
     suspend fun resolve(item: AnimeItem, forceRefresh: Boolean = false): List<InlinePlayable> {
-        val key = "inline:v2:" + item.id
-        val lock = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
+        val key = listOf(item.id, item.trailer.bilibiliBvid, item.trailer.bilibiliEpisodeId,
+            item.trailer.youtubeId, item.trailer.embedUrl, item.titleCn, item.titleJa, item.aliases, item.premiereDate).joinToString("\u0000")
+        val lock = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
         return lock.withLock {
             if (!forceRefresh) {
-                cache[key]?.let { entry ->
-                    val ttl = if (entry.failed) 120_000L else config.memoryTtlMs
-                    if (System.currentTimeMillis() - entry.at < ttl) return@withLock entry.queue
+                synchronized(cache) { cache[key] }?.let { entry ->
+                    val ttl = if (entry.result.queue.isEmpty()) 120_000L else config.memoryTtlMs
+                    if (System.currentTimeMillis() - entry.at in 0L until ttl) {
+                        lastSearchResult = entry.result.search
+                        return@withLock entry.result.queue
+                    }
                 }
             }
             lastSearchResult = null
-            val queue = resolveFresh(item)
-            cache[key] = CacheEntry(queue, System.currentTimeMillis(), queue.isEmpty())
+            val result = resolveFresh(item)
+            currentCoroutineContext().ensureActive()
+            val queue = result.queue
+            lastSearchResult = result.search
+            synchronized(cache) { cache[key] = CacheEntry(result, System.currentTimeMillis()) }
             if (queue.any { it.kind != InlineSourceKind.YOUTUBE }) {
                 runCatching { BilibiliWebCookies.ensureBuvid3() }
             }
@@ -48,16 +61,17 @@ class InlineTrailerResolver(
         }
     }
 
-    private suspend fun resolveFresh(item: AnimeItem): List<InlinePlayable> = coroutineScope {
+    private suspend fun resolveFresh(item: AnimeItem): Resolved = coroutineScope {
+        val nativePlayable = (item.trailer.bilibiliEpisodeId ?: 0) > 0 ||
+            !item.trailer.bilibiliBvid.isNullOrBlank()
         val direct = async {
+            if (nativePlayable) return@async item
             withTimeoutOrNull(config.directResolveTimeoutMs) {
                 runCatching { resolveDirect(item) }.getOrDefault(item)
             } ?: item
         }
         val searchTitle = FeedText.coreAnimeTitle(item.titleCn).ifBlank { FeedText.coreAnimeTitle(item.displayTitle) }
-        val alreadyHasBilibili = item.trailer.hasBilibiliVideo ||
-            item.id.startsWith("bili:BV") ||
-            !item.trailer.bilibiliBvid.isNullOrBlank()
+        val alreadyHasBilibili = nativePlayable || item.trailer.hasBilibiliVideo || item.id.startsWith("bili:BV")
         val named = async {
             if (alreadyHasBilibili) {
                 null
@@ -74,7 +88,7 @@ class InlineTrailerResolver(
                             animeId = item.id,
                         )
                         searchOverride?.invoke(query) ?: nameSearch.search(TrailerRequest(query))
-                    }.getOrNull().also { lastSearchResult = it }
+                    }.getOrNull()
                 }
             }
         }
@@ -91,15 +105,13 @@ class InlineTrailerResolver(
             queue += playable
         }
 
-        val originalHasNativeBv = item.trailer.hasBilibiliVideo ||
-            item.id.startsWith("bili:BV") ||
-            !item.trailer.bilibiliBvid.isNullOrBlank()
+        val originalHasNativeBv = alreadyHasBilibili
         // 只有条目自带 BV，或番剧时间线给出的官方 episode，才能作为直链源。
         // 旧的未过滤片名搜索只会塞一个裸 BV，不能进入播放队列，更不能排在硬门槛结果前面。
         val pgcOfficial = !originalHasNativeBv && (resolvedItem.trailer.bilibiliEpisodeId ?: 0) > 0
         val trailer = if (originalHasNativeBv) item.trailer else resolvedItem.trailer
         if (originalHasNativeBv || pgcOfficial) {
-            val key = trailer.bilibiliBvid ?: "ep${trailer.bilibiliEpisodeId}"
+            val key = trailer.bilibiliBvid?.takeIf { it.isNotBlank() } ?: "ep${trailer.bilibiliEpisodeId}"
             val embed = when {
                 trailer.bilibiliEpisodeId != null && trailer.bilibiliEpisodeId > 0 ->
                     "https://www.bilibili.com/blackboard/webplayer/mbplayer.html?episodeId=${trailer.bilibiliEpisodeId}&page=1&high_quality=1&danmaku=0&autoplay=1&as_wide=1"
@@ -155,6 +167,6 @@ class InlineTrailerResolver(
                 )
             )
         }
-        queue
+        Resolved(queue, namedResult)
     }
 }
