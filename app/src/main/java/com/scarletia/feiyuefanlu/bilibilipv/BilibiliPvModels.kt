@@ -13,7 +13,7 @@ data class AnimePvQuery(
     /** 稳定 id（如 "bgm:554779"），可选，用于缓存键。 */
     val animeId: String? = null,
 ) {
-    fun cacheKey(): String = animeId ?: listOf(titleCn, titleJa.orEmpty()).joinToString("|")
+    fun cacheKey(): String = "pv-gate-v2:" + (animeId ?: listOf(titleCn, titleJa.orEmpty()).joinToString("|"))
 }
 
 /** B 站搜索接口返回的一条视频（标题已清洗）。 */

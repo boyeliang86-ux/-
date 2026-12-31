@@ -17,6 +17,7 @@ class InlineTrailerResolver(
     private val resolveDirect: suspend (AnimeItem) -> AnimeItem,
     private val nameSearch: BilibiliNameSearchTrailerSource,
     private val config: InlineTrailerConfig = InlineTrailerConfig(),
+    private val searchOverride: (suspend (AnimePvQuery) -> com.scarletia.feiyuefanlu.bilibilipv.BilibiliPvSearchResult?)? = null,
 ) {
     private data class CacheEntry(val queue: List<InlinePlayable>, val at: Long, val failed: Boolean)
 
@@ -28,7 +29,7 @@ class InlineTrailerResolver(
         private set
 
     suspend fun resolve(item: AnimeItem, forceRefresh: Boolean = false): List<InlinePlayable> {
-        val key = "inline:" + item.id
+        val key = "inline:v2:" + item.id
         val lock = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
         return lock.withLock {
             if (!forceRefresh) {
@@ -65,17 +66,14 @@ class InlineTrailerResolver(
             } else {
                 withTimeoutOrNull(config.nameSearchTimeoutMs) {
                     runCatching {
-                        nameSearch.search(
-                            TrailerRequest(
-                                AnimePvQuery(
-                                    titleCn = searchTitle.ifBlank { item.titleCn },
-                                    titleJa = FeedText.coreAnimeTitle(item.titleJa).ifBlank { null },
-                                    aliases = item.aliases,
-                                    premiereDate = item.premiereDate,
-                                    animeId = item.id,
-                                )
-                            )
+                        val query = AnimePvQuery(
+                            titleCn = searchTitle.ifBlank { item.titleCn },
+                            titleJa = FeedText.coreAnimeTitle(item.titleJa).ifBlank { null },
+                            aliases = item.aliases,
+                            premiereDate = item.premiereDate,
+                            animeId = item.id,
                         )
+                        searchOverride?.invoke(query) ?: nameSearch.search(TrailerRequest(query))
                     }.getOrNull().also { lastSearchResult = it }
                 }
             }
@@ -93,8 +91,14 @@ class InlineTrailerResolver(
             queue += playable
         }
 
-        val trailer = resolvedItem.trailer
-        if (trailer.hasBilibiliVideo) {
+        val originalHasNativeBv = item.trailer.hasBilibiliVideo ||
+            item.id.startsWith("bili:BV") ||
+            !item.trailer.bilibiliBvid.isNullOrBlank()
+        // 只有条目自带 BV，或番剧时间线给出的官方 episode，才能作为直链源。
+        // 旧的未过滤片名搜索只会塞一个裸 BV，不能进入播放队列，更不能排在硬门槛结果前面。
+        val pgcOfficial = !originalHasNativeBv && (resolvedItem.trailer.bilibiliEpisodeId ?: 0) > 0
+        val trailer = if (originalHasNativeBv) item.trailer else resolvedItem.trailer
+        if (originalHasNativeBv || pgcOfficial) {
             val key = trailer.bilibiliBvid ?: "ep${trailer.bilibiliEpisodeId}"
             val embed = when {
                 trailer.bilibiliEpisodeId != null && trailer.bilibiliEpisodeId > 0 ->
@@ -118,8 +122,9 @@ class InlineTrailerResolver(
             }
         }
 
-        val candidates = namedResult?.candidates.orEmpty()
-        val bestFirst = listOfNotNull(namedResult?.best) + candidates.filter { it.bvid != namedResult?.best?.bvid }
+        val passed = namedResult?.candidates.orEmpty().filter { it.score != null }
+        val best = namedResult?.best?.takeIf { bestCand -> passed.any { it.bvid == bestCand.bvid } }
+        val bestFirst = listOfNotNull(best) + passed.filter { it.bvid != best?.bvid }
         bestFirst.take(1 + config.maxNameSearchAlternatives).forEach { cand ->
             add(
                 InlinePlayable(

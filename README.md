@@ -6,7 +6,7 @@
 
 | 项目 | 信息 |
 | --- | --- |
-| 当前版本 | v1.3.3（versionCode 9） |
+| 当前版本 | v1.3.4（versionCode 10） |
 | 包名 | `com.scarletia.feiyuefanlu` |
 | 系统要求 | Android 8.0（API 26）及以上 |
 | 目标系统 | Android 15（API 35） |
@@ -15,7 +15,7 @@
 
 ## 本版更新亮点
 
-> v1.3.3 收紧 B 站按名搜 PV：标题必须命中动画核心名，时长和正片/歌词黑名单直接淘汰，已有 BV 不再拿 URL 去搜。没有合格结果时显示暂无匹配预告。
+> v1.3.4 拔掉详情页残留的未过滤 `动画PV` 搜索。按片名搜到的 B 站预告必须全部通过硬门槛，播放器默认播放的 BV 与 `selectedBvid` 一致。
 
 ### 液态玻璃视觉与系统栏适配
 
@@ -135,7 +135,7 @@
 
 ### 获取安装包
 
-可直接使用本仓库中的预编译安装包 [`releases/feiyuefanlu-v1.3.3.apk`](releases/feiyuefanlu-v1.3.3.apk)。安装需 Android 8.0（API 26）及以上。
+可直接使用本仓库中的预编译安装包 [`releases/feiyuefanlu-v1.3.4.apk`](releases/feiyuefanlu-v1.3.4.apk)。安装需 Android 8.0（API 26）及以上。
 
 ### 环境要求
 

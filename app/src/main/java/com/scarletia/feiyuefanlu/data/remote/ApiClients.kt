@@ -37,8 +37,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 private class UsageLogNetworkInterceptor : Interceptor {
@@ -154,33 +152,7 @@ class ApiClients(
             }
         }
 
-        val primary = candidates.firstOrNull().orEmpty()
-        val secondary = candidates.getOrNull(1).orEmpty()
-        val queries = buildList {
-            if (primary.isNotBlank()) add("$primary 动画PV")
-            if (secondary.isNotBlank()) add("$secondary 动画PV")
-            if (primary.isNotBlank()) add("$primary PV 官方")
-            if (item.titleJa.isNotBlank() && item.titleJa.trim() != primary) {
-                add("${item.titleJa.trim()} PV")
-            }
-        }.distinct().take(4)
-
-        for (q in queries) {
-            val encoded = URLEncoder.encode(q, StandardCharsets.UTF_8.name())
-            val endpoints = listOf(
-                "https://api.bilibili.com/x/web-interface/search/all/v2?keyword=$encoded&page=1",
-                "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=1",
-            )
-            for (ep in endpoints) {
-                val body = getText(ep, referer = "https://search.bilibili.com") ?: continue
-                val bvid = extractFirstBvidFromSearch(body)
-                if (!bvid.isNullOrBlank()) {
-                    val updated = TrailerFactory.withBilibiliVideo(item.trailer, bvid = bvid, episodeId = null)
-                    return@withContext item.copy(trailer = updated)
-                }
-            }
-        }
-
+        // 按片名搜 PV 只走 BilibiliPvFinder 的硬门槛链路，这里不再用未过滤搜索结果直接当预告。
         item
     }
 
@@ -219,31 +191,6 @@ class ApiClients(
                 val bvid = ep["bvid"]?.jsonPrimitive?.contentOrNull
                 if (!bvid.isNullOrBlank() || (epId != null && epId > 0)) {
                     return bvid to epId
-                }
-            }
-        }
-        return null
-    }
-
-    private fun extractFirstBvidFromSearch(raw: String): String? {
-        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
-        if (root["code"]?.jsonPrimitive?.intOrNull != 0) return null
-        val data = root["data"] as? JsonObject ?: return null
-        val resultArr = data["result"] as? JsonArray ?: return null
-        for (el in resultArr) {
-            val obj = el as? JsonObject ?: continue
-            val directBvid = obj["bvid"]?.jsonPrimitive?.contentOrNull
-            if (!directBvid.isNullOrBlank() && directBvid.startsWith("BV", ignoreCase = true)) {
-                return directBvid
-            }
-            if (obj["result_type"]?.jsonPrimitive?.contentOrNull == "video") {
-                val videos = obj["data"] as? JsonArray ?: continue
-                for (vEl in videos) {
-                    val vObj = vEl as? JsonObject ?: continue
-                    val bvid = vObj["bvid"]?.jsonPrimitive?.contentOrNull
-                    if (!bvid.isNullOrBlank() && bvid.startsWith("BV", ignoreCase = true)) {
-                        return bvid
-                    }
                 }
             }
         }

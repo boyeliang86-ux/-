@@ -27,6 +27,7 @@ import com.scarletia.feiyuefanlu.domain.WatchRecord
 import com.scarletia.feiyuefanlu.domain.WatchRules
 import com.scarletia.feiyuefanlu.domain.WatchStatus
 import com.scarletia.feiyuefanlu.ui.inline.InlinePlayable
+import com.scarletia.feiyuefanlu.ui.inline.InlineSourceKind
 import com.scarletia.feiyuefanlu.ui.inline.InlineTrailerResolver
 import com.scarletia.feiyuefanlu.ui.inline.InlineTrailerUiState
 import com.scarletia.feiyuefanlu.usagelog.BilibiliPvPlaybackEvent
@@ -294,8 +295,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 resultCount = queue.size,
                 durationMs = SystemClock.elapsedRealtime() - start,
                 status = if (queue.isEmpty()) UsageLoadStatus.FAILURE else UsageLoadStatus.SUCCESS,
-                selectedBvid = best?.bvid ?: queue.firstOrNull()?.bvid,
-                selectedTitle = best?.title ?: queue.firstOrNull()?.title,
+                selectedBvid = queue.firstOrNull { it.kind != InlineSourceKind.YOUTUBE }?.bvid
+                    ?: best?.bvid
+                    ?: queue.firstOrNull()?.bvid,
+                selectedTitle = queue.firstOrNull { it.kind != InlineSourceKind.YOUTUBE }?.title
+                    ?: best?.title
+                    ?: queue.firstOrNull()?.title,
                 selectedDurationSec = best?.durationSeconds,
                 matchedQuery = search?.matchedQuery,
                 candidateCount = search?.candidateCount,
