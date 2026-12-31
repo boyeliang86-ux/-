@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,7 +72,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.WindowInsets
@@ -113,7 +114,7 @@ fun GlassSurface(
             .shadow(
                 elevation = 10.dp,
                 shape = shape,
-                clip = true,
+                clip = false,
                 ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.35f else 0.08f),
                 spotColor = Color.Black,
             )
@@ -305,7 +306,9 @@ fun RestoredPortraitAnimeCard(
     onAdd: () -> Unit,
 ) {
     val c = LocalFeiyueColors.current
-    val poster = item.coverLargeUrl?.takeIf { it.isNotBlank() } ?: item.coverUrl
+    val large = item.coverLargeUrl?.takeIf { it.isNotBlank() }
+    var useBackup by remember(item.id, large, item.coverUrl) { mutableStateOf(false) }
+    val poster = if (useBackup) item.coverUrl else large ?: item.coverUrl
     GlassSurface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = RoundedCornerShape(12.dp),
@@ -314,6 +317,11 @@ fun RestoredPortraitAnimeCard(
             Box {
                 AsyncImage(
                     model = poster,
+                    onError = {
+                        if (poster == large && !item.coverUrl.isNullOrBlank() && item.coverUrl != large) {
+                            useBackup = true
+                        }
+                    },
                     contentDescription = item.displayTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -350,7 +358,10 @@ fun RestoredPortraitAnimeCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
-                val genre = item.tags.filter { it.length <= 6 }.take(2).joinToString(" · ").ifBlank { item.platform }
+                val genre = remember(item.tags, item.platform) {
+                    item.tags.asSequence().filter { it.length <= 6 }.take(2)
+                        .joinToString(" · ").ifBlank { item.platform }
+                }
                 val episodes = item.episodes?.let { "$it 话" } ?: "集数未定"
                 Text(
                     "$genre · $episodes",
@@ -515,24 +526,24 @@ fun BoxScope.FloatingGlassNav(
                 animationSpec = spring(dampingRatio = 1f, stiffness = 1500f, visibilityThreshold = 0.01f),
                 label = "dock-highlight",
             )
-            val highlightX = if (dragging) targetOffset else animatedX
             val stretchTarget = if (dragging) DockDrag.stretchPx(slotPx, dragDx) else 0f
             val animatedStretch by animateFloatAsState(
                 targetValue = stretchTarget,
                 animationSpec = spring(dampingRatio = 1f, stiffness = 1500f, visibilityThreshold = 0.01f),
                 label = "dock-stretch",
             )
-            val stretchPx = if (dragging) stretchTarget else animatedStretch
-            val stretchDp = with(density) { stretchPx.toDp() }
-            val drawnOffset = if (dragDx < 0f) highlightX - stretchPx else highlightX
-            Box(
-                Modifier
-                    .offset { IntOffset(drawnOffset.toInt(), 0) }
-                    .width(slot + stretchDp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(c.accentSoft)
-            )
+            // Read spring values during draw so animation frames don't resize the Dock.
+            Box(Modifier.matchParentSize().drawBehind {
+                val extra = if (dragging) stretchTarget else animatedStretch
+                val x = if (dragging) targetOffset else animatedX
+                val left = if (dragDx < 0f) x - extra else x
+                drawRoundRect(
+                    color = c.accentSoft,
+                    topLeft = Offset(left, 0f),
+                    size = Size((slotPx + extra).coerceAtLeast(0f), size.height),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                )
+            })
             Row(
                 Modifier
                     .fillMaxSize()
