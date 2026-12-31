@@ -6,7 +6,7 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * PV 匹配与打分。逻辑与 tools/pv_reference.py 保持一致。
+ * PV 匹配与打分。季度和分部是独立的硬门槛。
  */
 object BilibiliPvMatcher {
     const val ACCEPT_SCORE = 55.0
@@ -97,13 +97,39 @@ object BilibiliPvMatcher {
         return null
     }
 
+    // PV2 / 第2弹 count trailers, not parts of the show.
+    private val partPattern = Regex(
+        """(?:第\s*([0-9]+|[一二三四五六七八九十])\s*(?:部分|クール|部(?!分))|(?:part|cour)\s*[.:\-]?\s*([0-9]+)|([0-9]+)(?:st|nd|rd|th)\s+cour)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun partOf(text: String): Int? {
+        val clean = nfkc(text)
+        val token = partPattern.find(clean)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+        return token?.toIntOrNull() ?: CN_NUM[token.orEmpty()] ?: when {
+            "后半篇" in clean || "後半クール" in clean -> 2
+            else -> null
+        }
+    }
+
+    private fun partOf(query: AnimePvQuery): Int? =
+        (listOfNotNull(query.titleCn, query.titleJa) + query.aliases)
+            .firstNotNullOfOrNull { partOf(it) }
+
+    fun matchesInstallment(query: AnimePvQuery, rawTitle: String): Boolean {
+        val title = cleanTitle(rawTitle)
+        val season = (listOfNotNull(query.titleCn, query.titleJa) + query.aliases).firstNotNullOfOrNull { seasonOf(it) }
+        return (seasonOf(title) ?: 1) == (season ?: 1) &&
+            (partOf(title) ?: 1) == (partOf(query) ?: 1)
+    }
+
     fun stripSeason(text: String): String {
         var t = nfkc(text)
         t = t.replace(Regex("第\\s*(?:[0-9]+|[一二三四五六七八九十])\\s*(?:季|期|部分|クール)"), " ")
         t = t.replace(Regex("(?:season\\s*[0-9]+|[0-9]+\\s*(?:st|nd|rd|th)\\s*season)", RegexOption.IGNORE_CASE), " ")
         t = t.replace(Regex("第\\s*(?:[0-9]+|[一二三四五六七八九十])\\s*部分"), " ")
         t = t.replace(ROMAN_TAIL, " ")
-        return t.trim()
+        return partPattern.replace(t, " ").trim()
     }
 
     /** "1:11" -> 71，"76:41" -> 4601，"1:02:03" -> 3723。 */
@@ -200,10 +226,12 @@ object BilibiliPvMatcher {
         var duration = 0
         var blacklist = 0
         var signal = 0
+        var installment = 0
         var other = 0
         for (c in rejected) {
             val reason = c.matchReasons.joinToString(" ")
             when {
+                reason.contains("分部") || reason.contains("季数不符") || reason.contains("缺少季数") -> installment++
                 reason.contains("标题未命中") -> title++
                 reason.contains("时长") -> duration++
                 reason.contains("黑名单") || reason.contains("负面") -> blacklist++
@@ -211,7 +239,7 @@ object BilibiliPvMatcher {
                 else -> other++
             }
         }
-        return "filtered_by_title=$title,filtered_by_duration=$duration,filtered_by_blacklist=$blacklist,filtered_by_signal=$signal,filtered_other=$other"
+        return "filtered_by_title=$title,filtered_by_duration=$duration,filtered_by_blacklist=$blacklist,filtered_by_signal=$signal,filtered_other=$other,filtered_by_installment=$installment"
     }
 
     fun isMainPv(title: String): Boolean = MAIN_PV.containsMatchIn(nfkc(title).lowercase())
@@ -264,8 +292,7 @@ object BilibiliPvMatcher {
             reasons += "季数一致 第" + cs + "季 +10"
         }
         if (cs == null && want > 1) {
-            score -= 8
-            reasons += "未标注季数(续作) -8"
+            return out(null, "缺少季数 第" + want + "季")
         }
 
         val hardBlacklist = listOf(
@@ -399,12 +426,16 @@ object BilibiliPvMatcher {
 
     fun rank(videos: List<BilibiliSearchVideo>, query: AnimePvQuery): Ranked {
         val (names, season) = buildNames(query)
+        val wantedPart = partOf(query) ?: 1
         val seen = HashSet<String>()
         val ok = mutableListOf<BilibiliPvCandidate>()
         val bad = mutableListOf<BilibiliPvCandidate>()
         for (v in videos) {
             if (v.bvid.isEmpty() || !seen.add(v.bvid)) continue
-            val c = scoreCandidate(v, names, season)
+            val scored = scoreCandidate(v, names, season)
+            val c = if (scored.score != null && (partOf(scored.title) ?: 1) != wantedPart) {
+                scored.copy(score = null, matchReasons = scored.matchReasons + "分部不符或缺失")
+            } else scored
             if (c.score == null) bad += c else ok += c
         }
         ok.sortByDescending { it.score }
@@ -418,6 +449,8 @@ object BilibiliPvMatcher {
     /** 搜索词序列：清洗后的中文核心名 PV / 预告，必要时再试日文核心名。 */
     fun searchQueries(query: AnimePvQuery): List<String> {
         val qs = mutableListOf<String>()
+        val season = buildNames(query).second?.takeIf { it > 1 }
+        val part = partOf(query)?.takeIf { it > 1 }
         fun add(q: String) {
             val s = WS_REGEX.replace(q, " ").trim()
             if (s.isEmpty() || s in qs) return
@@ -426,7 +459,12 @@ object BilibiliPvMatcher {
                 s.replace(Regex("\\s*(动画)?\\s*(PV|预告|予告)\\s*$", RegexOption.IGNORE_CASE), ""),
             )
             if (!com.scarletia.feiyuefanlu.domain.FeedText.isSearchableAnimeTitle(core)) return
-            qs += s
+            val title = s.substringBeforeLast(' ')
+            val suffix = mutableListOf<String>().apply {
+                if (season != null && seasonOf(title) == null) this.add("第" + season + "季")
+                if (part != null && partOf(title) == null) this.add(if (qs.isEmpty()) "Part" + part else "第" + part + "部分")
+            }
+            qs += (listOf(title) + suffix + s.substringAfterLast(' ')).joinToString(" ")
         }
         val cn = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(query.titleCn)
         val ja = com.scarletia.feiyuefanlu.domain.FeedText.coreAnimeTitle(query.titleJa)
