@@ -51,7 +51,7 @@ class BilibiliPvFinder(
     private val cache: BilibiliPvCache = InMemoryBilibiliPvCache(),
     private val maxQueries: Int = 3,
 ) {
-    private val inFlight = HashMap<String, Mutex>()
+    private val inFlight = Array(64) { Mutex() }
 
     /**
      * @param forceRefresh 忽略缓存重新搜索。
@@ -60,7 +60,7 @@ class BilibiliPvFinder(
     suspend fun find(query: AnimePvQuery, forceRefresh: Boolean = false): BilibiliPvSearchResult {
         val key = query.cacheKey()
         if (!forceRefresh) cache.get(key)?.let { return it }
-        val lock = synchronized(inFlight) { inFlight.getOrPut(key) { Mutex() } }
+        val lock = inFlight[(key.hashCode() and Int.MAX_VALUE) % inFlight.size]
         return lock.withLock {
             if (!forceRefresh) cache.get(key)?.let { return@withLock it }
             val result = searchAndRank(query)
