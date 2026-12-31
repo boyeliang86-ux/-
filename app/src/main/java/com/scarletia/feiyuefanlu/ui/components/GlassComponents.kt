@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -106,13 +108,14 @@ fun GlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape,
     strong: Boolean = false,
+    gridCard: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val c = LocalFeiyueColors.current
     Box(
         modifier = modifier
             .shadow(
-                elevation = 10.dp,
+                elevation = if (gridCard) 0.dp else 10.dp,
                 shape = shape,
                 clip = false,
                 ambientColor = Color.Black.copy(alpha = if (c.isDark) 0.35f else 0.08f),
@@ -226,26 +229,13 @@ fun PreviewPlayButton(onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(30.dp).clip(CircleShape)
-                .background(Color(0xC2141016)).padding(1.dp)
+            Modifier.size(30.dp).drawBehind {
+                drawCircle(Color(0xC2141016))
+                drawCircle(Color(0x33E0B089), radius = size.minDimension / 2f - 1.dp.toPx())
+            },
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier.fillMaxSize().clip(CircleShape).background(
-                    Brush.linearGradient(
-                        listOf(Color(0x66FFFFFF), Color(0x33E0B089), Color(0x22FFFFFF)),
-                        start = Offset.Zero,
-                        end = Offset.Infinite,
-                    )
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = "播放预告",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(Icons.Filled.PlayArrow, "播放预告", Modifier.size(18.dp), tint = Color.White)
         }
     }
 }
@@ -309,14 +299,20 @@ fun RestoredPortraitAnimeCard(
     val large = item.coverLargeUrl?.takeIf { it.isNotBlank() }
     var useBackup by remember(item.id, large, item.coverUrl) { mutableStateOf(false) }
     val poster = if (useBackup) item.coverUrl else large ?: item.coverUrl
+    val context = LocalContext.current
+    // AsyncImage still uses the measured cell size and the shared Coil caches.
+    val request = remember(context, poster) {
+        ImageRequest.Builder(context).data(poster).crossfade(false).build()
+    }
     GlassSurface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = RoundedCornerShape(12.dp),
+        gridCard = true,
     ) {
         Column {
             Box {
                 AsyncImage(
-                    model = poster,
+                    model = request,
                     onError = {
                         if (poster == large && !item.coverUrl.isNullOrBlank() && item.coverUrl != large) {
                             useBackup = true
@@ -327,7 +323,6 @@ fun RestoredPortraitAnimeCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.72f)
-                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                         .background(Color(0xFF2A1218)),
                 )
                 val badge = when {
@@ -345,10 +340,8 @@ fun RestoredPortraitAnimeCard(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
-                Box(Modifier.matchParentSize()) {
-                    Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) {
-                        PreviewPlayButton(onClick = onPlay)
-                    }
+                Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) {
+                    PreviewPlayButton(onClick = onPlay)
                 }
             }
             Column(Modifier.padding(10.dp)) {
