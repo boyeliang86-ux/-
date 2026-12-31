@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -126,6 +128,14 @@ fun SeasonScreen(
     onPlayTrailer: (AnimeItem) -> Unit,
     onQuickWatch: (AnimeItem) -> Unit,
 ) {
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val columns = when {
+        widthDp < 320 -> 1
+        widthDp < 600 -> 2
+        widthDp < 800 -> 3
+        else -> 4
+    }
+    val gridState = androidx.compose.runtime.key(selectedSeason) { rememberLazyGridState() }
     Column(modifier = Modifier.fillMaxSize()) {
         HomeTopBar(
             seasonLabel = selectedSeason.label,
@@ -148,7 +158,8 @@ fun SeasonScreen(
             loading && items.isEmpty() -> RestoredEmptyState("正在取回本季新番…", "会优先读取本地缓存，过期后再联网更新。")
             items.isEmpty() -> RestoredEmptyState("暂无匹配的新番", "试试切换季度或清空筛选条件。")
             else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Fixed(columns),
+                state = gridState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomDockClearance()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
