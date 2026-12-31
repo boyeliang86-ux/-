@@ -34,6 +34,8 @@ import com.scarletia.feiyuefanlu.usagelog.BilibiliPvPlaybackEvent
 import com.scarletia.feiyuefanlu.usagelog.UsageLoadStatus
 import com.scarletia.feiyuefanlu.usagelog.UsageLogger
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -116,16 +118,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resolveDirect = { seasonRepo.resolveTrailerFor(it) },
         nameSearch = BilibiliNameSearchTrailerSource(BilibiliPvFinder()),
     )
+    private var seasonJob: Job? = null
+    private var detailJob: Job? = null
+    private var searchJob: Job? = null
     private var inlineJob: Job? = null
     private var searchLogJob: Job? = null
     private var unavailableToasted = false
 
     init {
         viewModelScope.launch {
-            settings.collect { s ->
-                if (_seasonBundle.value == null) {
-                    loadSeason(SeasonRef(s.lastSeasonYear, s.lastSeason))
-                }
+            // Wait for persisted settings instead of loading the StateFlow placeholder.
+            val saved = runCatching { settingsStore.settingsFlow.first() }.getOrDefault(AppSettings())
+            if (isActive && seasonJob == null) {
+                loadSeason(SeasonRef(saved.lastSeasonYear, saved.lastSeason))
             }
         }
     }
@@ -135,15 +140,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadSeason(ref: SeasonRef, forceRefresh: Boolean = false) {
+        if (!forceRefresh && _selectedSeason.value == ref && seasonJob?.isActive == true) return
+        seasonJob?.cancel()
+        if (_selectedSeason.value != ref) _seasonBundle.value = null
         _selectedSeason.value = ref
-        viewModelScope.launch {
-            _seasonLoading.value = true
-            settingsStore.setLastSeason(ref.year, ref.season)
-            val bundle = seasonRepo.loadSeason(ref, forceRefresh)
-            _seasonBundle.value = bundle
-            _seasonLoading.value = false
-            if (bundle.items.isNotEmpty()) {
-                refreshFeed(false)
+        _seasonLoading.value = true
+        seasonJob = viewModelScope.launch {
+            try {
+                runCatching { settingsStore.setLastSeason(ref.year, ref.season) }
+                if (!isActive) return@launch
+                val bundle = seasonRepo.loadSeason(ref, forceRefresh)
+                if (!isActive) return@launch
+                _seasonBundle.value = bundle
+                if (bundle.items.isNotEmpty()) refreshFeed(false)
+            } catch (error: Exception) {
+                if (isActive) showToast("季度加载失败，请重试")
+            } finally {
+                if (isActive) _seasonLoading.value = false
             }
         }
     }
@@ -264,6 +277,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeDetail() {
+        detailJob?.cancel()
+        _episodesLoading.value = false
+        _staffLoading.value = false
         inlineJob?.cancel()
         _selectedAnime.value = null
         _inlineTrailerState.value = InlineTrailerUiState.Unavailable("")
@@ -272,13 +288,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadDetailExtras(item: AnimeItem) {
-        viewModelScope.launch {
-            _episodesLoading.value = true
-            _staffLoading.value = true
-            _episodes.value = runCatching { seasonRepo.loadEpisodes(item).episodes }.getOrDefault(emptyList())
-            _episodesLoading.value = false
-            _staff.value = runCatching { seasonRepo.loadStaff(item) }.getOrNull()
-            _staffLoading.value = false
+        detailJob?.cancel()
+        _episodes.value = emptyList()
+        _staff.value = null
+        _episodesLoading.value = true
+        _staffLoading.value = true
+        detailJob = viewModelScope.launch {
+            launch {
+                val episodes = runCatching { seasonRepo.loadEpisodes(item).episodes }.getOrDefault(emptyList())
+                if (isActive) {
+                    _episodes.value = episodes
+                    _episodesLoading.value = false
+                }
+            }
+            launch {
+                val staff = runCatching { seasonRepo.loadStaff(item) }.getOrNull()
+                if (isActive) {
+                    _staff.value = staff
+                    _staffLoading.value = false
+                }
+            }
         }
     }
 
@@ -288,6 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inlineJob = viewModelScope.launch {
             val start = SystemClock.elapsedRealtime()
             val queue = runCatching { resolver.resolve(item) }.getOrDefault(emptyList())
+            if (!isActive) return@launch
             val search = resolver.lastSearchResult
             val best = search?.best
             UsageLogger.logBilibiliPvSearch(
@@ -476,15 +506,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearSearchResults() {
+        searchJob?.cancel()
+        _searchResults.value = emptyList()
+    }
+
     fun searchCurrentSeason(query: String) {
+        searchJob?.cancel()
         val items = _seasonBundle.value?.items.orEmpty()
         _searchResults.value = items.filter { TitleNormalizer.matchesQuery(it, query) }
     }
 
     fun searchCrossSeason(query: String) {
-        viewModelScope.launch {
-            settingsStore.addSearchHistory(query)
-            _searchResults.value = runCatching { seasonRepo.searchCrossSeason(query) }.getOrDefault(emptyList())
+        clearSearchResults()
+        if (query.isBlank()) return
+        rememberSearch(query)
+        searchJob = viewModelScope.launch {
+            val results = runCatching { seasonRepo.searchCrossSeason(query) }
+            if (isActive) {
+                _searchResults.value = results.getOrDefault(emptyList())
+                if (results.isFailure) showToast("跨季搜索失败，请重试")
+            }
         }
     }
 
