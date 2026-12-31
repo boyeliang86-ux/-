@@ -94,8 +94,9 @@ class DiskLandscapeCoverCache(
     }
 
     override suspend fun get(key: String): CachedCoverResult? =
-        withContext(Dispatchers.IO) {
+        memory.get(key) ?: withContext(Dispatchers.IO) {
             mutex.withLock {
+                // Another request may have filled the cache while this one waited.
                 memory.get(key)?.let { return@withLock it }
                 val file = fileFor(key)
                 try {
@@ -149,9 +150,10 @@ class DiskLandscapeCoverCache(
                     }
                     val files = directory.listFiles { f -> f.isFile && f.name.endsWith(".json") }
                     if (files != null && files.size > maxEntries) {
-                        files.sortedBy { it.lastModified() }
+                        files.map { it to it.lastModified() }
+                            .sortedBy { it.second }
                             .take(files.size - maxEntries)
-                            .forEach { it.delete() }
+                            .forEach { it.first.delete() }
                     }
                 } catch (e: CancellationException) {
                     throw e
