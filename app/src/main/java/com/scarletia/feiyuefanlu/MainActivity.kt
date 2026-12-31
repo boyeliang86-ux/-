@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,28 +76,28 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
     val app = context.applicationContext as FeiyueApp
     val scope = rememberCoroutineScope()
 
-    val coverResolver by app.landscapeCoverResolver.collectAsState()
-    val settings by vm.settings.collectAsState()
-    val selectedSeason by vm.selectedSeason.collectAsState()
-    val filteredItems by vm.filteredSeasonItems.collectAsState()
-    val filters by vm.filters.collectAsState()
-    val watchRecords by vm.watchRecords.collectAsState()
-    val feedState by vm.feedState.collectAsState()
-    val feedSection by vm.feedSection.collectAsState()
-    val feedFilter by vm.feedFilter.collectAsState()
-    val trailerFilter by vm.trailerFilter.collectAsState()
-    val selectedAnime by vm.selectedAnime.collectAsState()
-    val inlineState by vm.inlineTrailerState.collectAsState()
-    val seasonBundle by vm.seasonBundle.collectAsState()
-    val seasonLoading by vm.seasonLoading.collectAsState()
-    val episodes by vm.episodes.collectAsState()
-    val episodesLoading by vm.episodesLoading.collectAsState()
-    val staff by vm.staff.collectAsState()
-    val staffLoading by vm.staffLoading.collectAsState()
-    val toastMsg by vm.toastMessage.collectAsState()
-    val searchResults by vm.searchResults.collectAsState()
-    val connectivity by vm.connectivity.collectAsState()
-    val testing by vm.testingConnectivity.collectAsState()
+    val coverResolver by app.landscapeCoverResolver.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val selectedSeason by vm.selectedSeason.collectAsStateWithLifecycle()
+    val filteredItems by vm.filteredSeasonItems.collectAsStateWithLifecycle()
+    val filters by vm.filters.collectAsStateWithLifecycle()
+    val watchRecords by vm.watchRecords.collectAsStateWithLifecycle()
+    val feedState by vm.feedState.collectAsStateWithLifecycle()
+    val feedSection by vm.feedSection.collectAsStateWithLifecycle()
+    val feedFilter by vm.feedFilter.collectAsStateWithLifecycle()
+    val trailerFilter by vm.trailerFilter.collectAsStateWithLifecycle()
+    val selectedAnime by vm.selectedAnime.collectAsStateWithLifecycle()
+    val inlineState by vm.inlineTrailerState.collectAsStateWithLifecycle()
+    val seasonBundle by vm.seasonBundle.collectAsStateWithLifecycle()
+    val seasonLoading by vm.seasonLoading.collectAsStateWithLifecycle()
+    val episodes by vm.episodes.collectAsStateWithLifecycle()
+    val episodesLoading by vm.episodesLoading.collectAsStateWithLifecycle()
+    val staff by vm.staff.collectAsStateWithLifecycle()
+    val staffLoading by vm.staffLoading.collectAsStateWithLifecycle()
+    val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
+    val searchResults by vm.searchResults.collectAsStateWithLifecycle()
+    val connectivity by vm.connectivity.collectAsStateWithLifecycle()
+    val testing by vm.testingConnectivity.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.SEASON) }
     var showSettings by remember { mutableStateOf(false) }
