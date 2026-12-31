@@ -335,19 +335,22 @@ private fun FeiyueRoot(vm: MainViewModel = viewModel()) {
                     SearchOverlay(
                         query = searchQuery,
                         history = settings.searchHistory,
-                        results = if (searchQuery.isBlank()) emptyList() else searchResults.ifEmpty {
+                        results = if (searchQuery.isBlank()) emptyList() else if (crossSeason) searchResults else searchResults.ifEmpty {
                             filteredItems.filter { it.displayTitle.contains(searchQuery, true) }
                         },
                         crossSeason = crossSeason,
                         onQuery = {
                             searchQuery = it
-                            if (!crossSeason) vm.searchCurrentSeason(it)
+                            if (crossSeason) vm.clearSearchResults() else vm.searchCurrentSeason(it)
                         },
                         onSubmit = {
-                            vm.rememberSearch(searchQuery)
+                            if (!crossSeason) vm.rememberSearch(searchQuery)
                             if (crossSeason) vm.searchCrossSeason(searchQuery) else vm.searchCurrentSeason(searchQuery)
                         },
-                        onToggleCross = { crossSeason = it },
+                        onToggleCross = {
+                            crossSeason = it
+                            if (it) vm.clearSearchResults() else vm.searchCurrentSeason(searchQuery)
+                        },
                         onHistory = {
                             searchQuery = it
                             if (crossSeason) vm.searchCrossSeason(it) else vm.searchCurrentSeason(it)
