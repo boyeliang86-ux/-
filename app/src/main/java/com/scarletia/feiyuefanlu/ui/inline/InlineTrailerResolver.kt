@@ -81,8 +81,8 @@ class InlineTrailerResolver(
                 withTimeoutOrNull(config.nameSearchTimeoutMs) {
                     runCatching {
                         val query = AnimePvQuery(
-                            titleCn = searchTitle.ifBlank { item.titleCn },
-                            titleJa = FeedText.coreAnimeTitle(item.titleJa).ifBlank { null },
+                            titleCn = item.titleCn.ifBlank { searchTitle },
+                            titleJa = item.titleJa,
                             aliases = item.aliases,
                             premiereDate = item.premiereDate,
                             animeId = item.id,
