@@ -19,6 +19,15 @@ android {
     }
 
     buildTypes {
+        create("scrollPreview") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".scrollpreview"
+            versionNameSuffix = "-scroll-pv2"
+            matchingFallbacks += listOf("debug")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
