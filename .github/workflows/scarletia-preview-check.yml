@@ -1,0 +1,29 @@
+name: Scarletia preview verification
+on:
+  push:
+    branches: ['optimize/season-detail-search']
+    paths: ['.github/workflows/scarletia-preview-check.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Assemble debug APK
+        run: bash gradlew :app:assembleDebug --no-daemon --console=plain
+      - name: Run unit tests
+        run: bash gradlew :app:testDebugUnitTest --no-daemon --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scarletia-preview
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
